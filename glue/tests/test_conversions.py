@@ -409,6 +409,33 @@ def test_lifetime_stat(spark, raw, expected):
   assert results == expected
 
 
+@pytest.mark.parametrize(
+  "raw, expected",
+  [
+    ("1 ¾", 1.75),
+    ("20", 20.0),
+    ("½", 0.5),
+    ("3 ¼", 3.25),
+    ("nk", 0.3),
+    ("NK", 0.3),
+    ("hd", 0.2),
+    ("sh", 0.1),
+    ("nse", 0.05),
+    ("dh", 0.0),
+    ("dist", 30.0),
+    ("", None),
+    ("unknown", None),
+    (None, None),
+  ],
+)
+def test_lengths(spark, raw, expected):
+  result = convert(spark, c.lengths, raw)
+  if expected is None:
+    assert result is None
+  else:
+    assert result == pytest.approx(expected)
+
+
 @pytest.mark.parametrize("raw, expected", [("Good", "Good"), ("", None), ("   ", None), (None, None)])
 def test_empty_to_null(spark, raw, expected):
   assert convert(spark, c.empty_to_null, raw) == expected

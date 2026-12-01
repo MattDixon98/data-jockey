@@ -111,7 +111,9 @@ TABLES: dict[str, str] = {
           lifetime_wins           INT,
           lifetime_places         INT,
           insights                ARRAY<STRING>  COMMENT 'e.g. HOT_JOCKEY, FIRST_TIME_HOOD',
-          snapshot                STRING  COMMENT 'Crawl the row is from: past, today, t-1, t-2 or t-3'
+          snapshot                STRING  COMMENT 'Crawl the row is from: past, today, t-1, t-2 or t-3',
+          finish_distance         STRING  COMMENT 'Raw distance to the finisher in front, e.g. nk, 1 ¾; NULL for the winner',
+          beaten_lengths          DOUBLE  COMMENT 'Lengths behind the first past the post (sum of the gaps above, line order); NULL if a gap is missing'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,

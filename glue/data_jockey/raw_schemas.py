@@ -120,6 +120,7 @@ RIDE = _struct(
   draw_number=L,
   finish_position=L,
   amended_position=L,
+  finish_distance=S,
   ride_status=S,
   casualty=CASUALTY,
   handicap=S,
