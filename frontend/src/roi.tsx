@@ -107,8 +107,8 @@ interface Tick {
   label: string;
 }
 
-// Calendar steps for the x-axis, finest first: every n days from the first day, then
-// the 1st of every n months (Jan-aligned, so 3 months = quarters).
+// Calendar steps for the x-axis, finest first: every n days, then the 1st of every
+// n months (Jan-aligned, so 3 months = quarters).
 const DAY_STEPS = [1, 2, 3, 7, 14];
 const MONTH_STEPS = [1, 2, 3, 6, 12];
 
@@ -122,46 +122,54 @@ const monthLabel = (time: number, withYear = false): string =>
 
 const monthOf = (time: number): number => new Date(time).getUTCFullYear() * 12 + new Date(time).getUTCMonth();
 
-/** Ticks strictly between tMin and tMax (both at 12:00 UTC) for one calendar step. */
-function innerTicks(tMin: number, tMax: number, step: { days: number } | { months: number }): Tick[] {
+/** The 1st of every `months` months (Jan-aligned) strictly between tMin and tMax (both at 12:00 UTC). */
+function monthTicks(tMin: number, tMax: number, months: number): Tick[] {
   const ticks: Tick[] = [];
-  if ("days" in step) {
-    for (let time = tMin + step.days * DAY; time < tMax; time += step.days * DAY) {
-      ticks.push({ time, label: shortDate(new Date(time).toISOString().slice(0, 10)) });
-    }
-    return ticks;
-  }
   const start = new Date(tMin);
   for (let month = start.getUTCFullYear() * 12 + start.getUTCMonth() + 1; ; month++) {
     const time = Date.UTC(Math.floor(month / 12), month % 12, 1, 12);
     if (time >= tMax) break;
-    if (month % step.months === 0) ticks.push({ time, label: monthLabel(time) });
+    if (month % months === 0) ticks.push({ time, label: monthLabel(time) });
   }
   return ticks;
 }
 
+const dayTick = (time: number): Tick => ({ time, label: shortDate(new Date(time).toISOString().slice(0, 10)) });
+
 /**
- * The x-axis labels: always the first and last day, plus the finest calendar step whose
- * labels have room and that keeps the total within `maxLabels`. A step tick too close to
- * either end to fit a label is dropped, so the ends can sit a little closer to their
- * neighbours than the rest. On a month step the ends are months too ("Nov 2026"), and a
- * step tick in the same month as an end is dropped rather than repeat it.
+ * Evenly spaced day labels, `step` days apart, counted back from the last day; the
+ * first day gets a label only if it falls on the step.
+ */
+function dayTicksFromEnd(tMin: number, tMax: number, step: number): Tick[] {
+  const ticks: Tick[] = [];
+  for (let time = tMax; time >= tMin; time -= step * DAY) ticks.unshift(dayTick(time));
+  return ticks;
+}
+
+/**
+ * The x-axis labels, always evenly spaced. Up to two weeks apart: the finest of
+ * `DAY_STEPS` whose labels have room and that keeps the total within `maxLabels`, counted
+ * back from the last day, so the axis only shifts along by a day each morning (the first
+ * day is labelled only when it falls on the step). Beyond that, calendar months: always
+ * the first and last day, plus the 1st of every n months; a month tick too close to an
+ * end to fit a label, or in the same month as an end, is dropped.
  */
 function xTicks(tMin: number, tMax: number, maxLabels: number, x: (time: number) => number): Tick[] {
-  const first = { time: tMin, label: shortDate(new Date(tMin).toISOString().slice(0, 10)) };
+  const first = dayTick(tMin);
   if (tMax === tMin) return [first];
-  const last = { time: tMax, label: shortDate(new Date(tMax).toISOString().slice(0, 10)) };
-  const steps = [...DAY_STEPS.map((days) => ({ days })), ...MONTH_STEPS.map((months) => ({ months }))];
-  for (const step of steps) {
+  const spanDays = Math.round((tMax - tMin) / DAY);
+  const fits = (days: number) =>
+    x(tMin + days * DAY) - x(tMin) >= MIN_LABEL_GAP && Math.floor(spanDays / days) + 1 <= maxLabels;
+  const dayStep = DAY_STEPS.find((days) => days <= spanDays && fits(days));
+  if (dayStep) return dayTicksFromEnd(tMin, tMax, dayStep);
+  const last = dayTick(tMax);
+  for (const step of MONTH_STEPS.map((months) => ({ months }))) {
     // Months are 28-31 days: 30 is close enough to tell whether their labels fit.
-    const stepDays = "days" in step ? step.days : step.months * 30;
-    if (x(tMin + stepDays * DAY) - x(tMin) < MIN_LABEL_GAP) continue;
-    const months = "months" in step;
+    if (x(tMin + step.months * 30 * DAY) - x(tMin) < MIN_LABEL_GAP) continue;
     const roomy = (tick: Tick) => x(tick.time) - x(tMin) >= MIN_LABEL_GAP && x(tMax) - x(tick.time) >= MIN_LABEL_GAP;
-    const ownMonth = (tick: Tick) => !months || (monthOf(tick.time) !== monthOf(tMin) && monthOf(tick.time) !== monthOf(tMax));
-    const inner = innerTicks(tMin, tMax, step).filter((tick) => roomy(tick) && ownMonth(tick));
+    const ownMonth = (tick: Tick) => monthOf(tick.time) !== monthOf(tMin) && monthOf(tick.time) !== monthOf(tMax);
+    const inner = monthTicks(tMin, tMax, step.months).filter((tick) => roomy(tick) && ownMonth(tick));
     if (inner.length + 2 > maxLabels) continue;
-    if (!months) return [first, ...inner, last];
     return [{ time: tMin, label: monthLabel(tMin, true) }, ...inner, { time: tMax, label: monthLabel(tMax, true) }];
   }
   return [first, last];
