@@ -20,7 +20,7 @@ from pyspark.sql.functions import sum as spark_sum
 
 from conftest import CARD_FILES, FIXTURES, MODEL, RACE_FILES, build_tables
 from data_jockey import build, conversions, raw_schemas
-from data_jockey.build.runner_features import KNOWN_RUN_COLUMNS, known_runs, own_runs, with_lifetime_counts
+from data_jockey.build.runner_features import KNOWN_RUN_COLUMNS, horse_history, known_runs, own_runs, with_lifetime_counts
 from data_jockey.build.model_odds import model_odds
 from data_jockey.build.model_scorecard import graded_view_rows, model_calibration, model_scorecard
 from data_jockey.build.model_value import MAX_MARKET_ODDS_DECIMAL, MIN_EXPECTED_VALUE, MIN_MODEL_PROB, model_value
@@ -595,12 +595,14 @@ def test_own_runs_match_the_source_listing(tables):
   ours = {(r.horse_id, r.race_id): r.asDict() for r in ours.collect()}
   assert {race_id for _, race_id in ours} == {UK_RACE}
 
-  listed = tables["horse_form"].where(col("race_id") == UK_RACE).select(KNOWN_RUN_COLUMNS)
+  # The listing has no beaten distances: everything else should agree.
+  shared = [name for name in KNOWN_RUN_COLUMNS if name != "beaten_lengths"]
+  listed = tables["horse_form"].where(col("race_id") == UK_RACE).select(shared)
   listed = {(r.horse_id, r.race_id): r.asDict() for r in listed.collect()}
   assert ours
   assert set(ours) <= set(listed)
   for key, run in ours.items():
-    assert run == listed[key], key
+    assert {name: run[name] for name in shared} == listed[key], key
 
 
 def test_known_runs_prefer_our_result(spark, tables):
@@ -643,6 +645,73 @@ def test_lifetime_counts_take_off_every_later_run(spark):
   )
   rows = {r.ride_id: (r.lifetime_runs, r.lifetime_wins) for r in with_lifetime_counts(targets, runs).collect()}
   assert rows == {1: (17, 3), 2: (17, 3), 3: (17, 3), 4: (None, None)}
+def _beaten_by_position(runners, race_id):
+  rows = runners.where(col("race_id") == race_id).collect()
+  runners = [(r.finish_position, r.non_finisher_reason, r.beaten_lengths) for r in rows if r.status == "RUNNER"]
+  # Finishers in order, then non-finishers.
+  return sorted(runners, key=lambda runner: (runner[0] is None, runner[0] or 0))
+
+
+def test_beaten_lengths_add_up_the_gaps(tables):
+  # 947829: won, nk, 1 ¾, 20, then pulled up.
+  assert _beaten_by_position(tables["runners"], UK_RACE) == [
+    (1, None, 0.0),
+    (2, None, pytest.approx(0.3)),
+    (3, None, pytest.approx(2.05)),
+    (4, None, pytest.approx(22.05)),
+    (None, "PulledUp", None),
+  ]
+  # 948441 (France): positions but no distances, so nothing past the winner.
+  french = [lengths for position, _, lengths in _beaten_by_position(tables["runners"], FR_RACE) if position]
+  assert french[0] == 0.0 and all(lengths is None for lengths in french[1:])
+
+
+def test_beaten_lengths_follow_the_line_not_the_amended_result(snapshot_tables):
+  """948004: Fratas was beaten a neck by Shoda and awarded the race."""
+  fratas = 1082171
+  rows = snapshot_tables["runners"].where(col("race_id") == SETTLED_RACE).collect()
+  beaten = {r.horse_id: r.beaten_lengths for r in rows}
+  position = {r.horse_id: r.finish_position for r in rows}
+  shoda = next(horse for horse, place in position.items() if place == 2)
+  assert (position[fratas], beaten[fratas]) == (1, pytest.approx(0.3))
+  assert beaten[shoda] == 0.0
+  # Then ¾, 5 ½, 4 ¼, 1 ½, 7 ½ further back.
+  finishers = sorted(lengths for lengths in beaten.values() if lengths is not None)
+  assert finishers == pytest.approx([0.0, 0.3, 1.05, 6.55, 10.8, 12.3, 19.8])
+
+
+def test_known_runs_beaten_lengths(spark, tables):
+  races_raw = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
+  known = known_runs(races_raw, tables["runners"], tables["races"], tables["courses"])
+  uk_race = {r.finish_position: r.beaten_lengths for r in known.where(col("race_id") == UK_RACE).collect()}
+  # Ours: the pulled-up runner counts as the cap.
+  assert uk_race == {1: 0.0, 2: pytest.approx(0.3), 3: pytest.approx(2.05), 4: pytest.approx(22.05), None: 30.0}
+  # Listed only: no distances, even for a non-finisher.
+  listed = known.where(col("race_id") != UK_RACE)
+  assert listed.where(col("beaten_lengths").isNotNull()).count() == 0
+
+
+def test_horse_history_beaten_lengths(spark):
+  runs = [
+    # race_id, date, beaten lengths (None = a listed run)
+    (1, "2026-01-01", 2.0),
+    (2, "2026-02-01", None),
+    (3, "2026-03-01", 45.0),  # capped at 30
+    (4, "2026-04-01", 4.0),
+  ]
+  rows = [
+    (7, race_id, datetime.date.fromisoformat(day), "FLAT", "LIN", 1760, "GD", 70, 10, 3, None, lengths)
+    for race_id, day, lengths in runs
+  ]
+  schema = (
+    "horse_id bigint, race_id bigint, race_date date, run_type string, course_shortcode string, "
+    "distance_yards int, going_shortcode string, official_rating int, runner_count int, finish_position int, "
+    "non_finisher_reason string, beaten_lengths double"
+  )
+  history = horse_history(spark.createDataFrame(rows, schema)).orderBy("race_date").collect()
+  assert [r.beaten for r in history] == [2.0, None, 30.0, 4.0]
+  # The last 3 runs' average, of those with a distance: (30 + 4) / 2.
+  assert history[-1].recent_beaten == pytest.approx(17.0)
 
 
 def test_amended_result_is_used(snapshot_tables):

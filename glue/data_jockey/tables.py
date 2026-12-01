@@ -282,7 +282,10 @@ TABLES: dict[str, str] = {
           has_lifetime_stats  BOOLEAN COMMENT 'The source sent career counts for this ride',
           lifetime_runs       INT     COMMENT 'Career runs before the race (source counts; past rows minus the race); horse_runs if none',
           lifetime_wins       INT,
-          lifetime_win_rate   DOUBLE  COMMENT 'Shrunk towards 10% (3 runs of prior)'
+          lifetime_win_rate   DOUBLE  COMMENT 'Shrunk towards 10% (3 runs of prior)',
+          has_beaten_lengths  BOOLEAN COMMENT 'A known run has a beaten distance (our own crawled results only)',
+          last_beaten_lengths DOUBLE  COMMENT 'Lengths behind the winner on the last run with one, capped at 30 (non-finisher = 30); 8 if none',
+          recent_beaten_lengths DOUBLE COMMENT 'Average of that over the last 3 runs (those with one); 8 if none'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,

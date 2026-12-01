@@ -78,6 +78,10 @@ RECENT_WINDOWS = [14, 30]
 DRAW_PRIOR_RACES = 20
 # Form score for a horse with no form: halfway between winning (0) and last (1).
 NEUTRAL_FORM = 0.5
+# Beaten distances: capped here (lengths behind the winner); with no known
+# distance, this neutral value plus has_beaten_lengths = false.
+MAX_BEATEN_LENGTHS = 30.0
+NEUTRAL_BEATEN_LENGTHS = 8.0
 RECENT_RUNS = 3
 
 
@@ -173,6 +177,7 @@ KNOWN_RUN_COLUMNS = [
   "runner_count",
   "finish_position",
   "non_finisher_reason",
+  "beaten_lengths",
 ]
 
 
@@ -195,6 +200,15 @@ def own_runs(runners: DataFrame, races: DataFrame, courses: DataFrame) -> DataFr
   df = runners.where(is_past_runner).join(race_info, "race_id").join(course_codes, "course_id", "left")
   field = Window.partitionBy("race_id")
   df = df.withColumn("runner_count", count(lit(1)).over(field))
+  # A non-finisher counts as the most beaten, as it counts as last in the form
+  # score. Only for our own results: the source's listing has no distances, so
+  # there it would leave a horse's bad runs as its only ones.
+  did_not_finish = col("finish_position").isNull() & col("non_finisher_reason").isNotNull()
+  beaten_lengths = (
+    when(did_not_finish, lit(MAX_BEATEN_LENGTHS))
+    .otherwise(col("beaten_lengths"))
+  )
+  df = df.withColumn("beaten_lengths", beaten_lengths)
   return df.select(KNOWN_RUN_COLUMNS)
 
 
@@ -202,6 +216,8 @@ def known_runs(all_race_files: DataFrame, runners: DataFrame, races: DataFrame, 
   """Every run we know of for each horse, once: our own result when we crawled
   the race, else the source's previous_results entry from any snapshot's file."""
   form = horse_form(with_snapshot(all_race_files)).where(col("race_date").isNotNull())
+  # The source's listing has no beaten distances.
+  form = form.withColumn("beaten_lengths", lit(None).cast("double"))
   listed = form.select(KNOWN_RUN_COLUMNS).withColumn("_source_rank", lit(2))
   ours = own_runs(runners, races, courses).withColumn("_source_rank", lit(1))
 
@@ -224,6 +240,13 @@ def horse_history(known: DataFrame) -> DataFrame:
   )
   is_win = coalesce((position == 1).cast("int"), lit(0))
   is_place = coalesce((position <= 3).cast("int"), lit(0))
+  # Lengths behind the winner, capped: past the cap it was well beaten either
+  # way. (least() skips NULLs, so a run without a distance needs its own case.)
+  has_lengths = col("beaten_lengths").isNotNull()
+  beaten = (
+    when(has_lengths, least(col("beaten_lengths"), lit(MAX_BEATEN_LENGTHS)))
+    .otherwise(lit(None))
+  )
 
   df = known.select(
     "horse_id",
@@ -239,6 +262,7 @@ def horse_history(known: DataFrame) -> DataFrame:
     is_win.alias("is_win"),
     is_place.alias("is_place"),
     form_score.alias("form_score"),
+    beaten.alias("beaten"),
   )
 
   recent_runs = (
@@ -254,6 +278,7 @@ def horse_history(known: DataFrame) -> DataFrame:
   return (
     df.withColumn("recent_form", avg("form_score").over(recent_runs))
     .withColumn("code_recent_form", avg("form_score").over(recent_code_runs))
+    .withColumn("recent_beaten", avg("beaten").over(recent_runs))
   )
 
 
@@ -414,6 +439,9 @@ def select_runner_feature_columns() -> list[Column]:
   is_debut = horse_runs == 0
   days_since_run = coalesce(datediff(col("race_date"), col("last_run_date")), lit(0))
   last_form = coalesce(col("last_form"), lit(NEUTRAL_FORM))
+  has_beaten_lengths = col("last_beaten").isNotNull()
+  last_beaten_lengths = coalesce(col("last_beaten"), lit(NEUTRAL_BEATEN_LENGTHS))
+  recent_beaten_lengths = coalesce(col("recent_beaten"), lit(NEUTRAL_BEATEN_LENGTHS))
   recent_form = coalesce(col("recent_form"), lit(NEUTRAL_FORM))
   code_last_form = coalesce(col("code_last_form"), lit(NEUTRAL_FORM))
   code_recent_form = coalesce(col("code_recent_form"), lit(NEUTRAL_FORM))
@@ -525,6 +553,9 @@ def select_runner_feature_columns() -> list[Column]:
     lifetime_runs.alias("lifetime_runs"),
     lifetime_wins.alias("lifetime_wins"),
     lifetime_win_rate.alias("lifetime_win_rate"),
+    has_beaten_lengths.alias("has_beaten_lengths"),
+    last_beaten_lengths.alias("last_beaten_lengths"),
+    recent_beaten_lengths.alias("recent_beaten_lengths"),
   ]
 
 
@@ -595,6 +626,8 @@ def runner_features(
       "last_run_date": spark_max("run_date"),
       "last_form": last("form_score", ignorenulls=True),
       "recent_form": last("recent_form", ignorenulls=True),
+      "last_beaten": last("beaten", ignorenulls=True),
+      "recent_beaten": last("recent_beaten", ignorenulls=True),
       "last_code": last("race_code", ignorenulls=True),
     },
   )
