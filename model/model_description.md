@@ -272,6 +272,15 @@ reports:
   That's −£2.50 on £8 staked, a return of −31%, with a 95% range of −166% to +104% (average profit per bet
   ± 1.96 × the spread of the profits / √8). With so few bets one winner more or less changes everything, so
   the range is huge and includes 0%. It narrows as bets accumulate.
+- **Did the market come our way?** (closing line value, race-morning view only). Between the morning forecast and
+  SP, late information (stable whispers, the going, money from people who know) moves the prices. If our odds
+  see some of that coming, the horses we rate above the forecast should tend to shorten and the ones we rate
+  below it to drift. The scorecard gives the share of runners that moved our way, against 50% for knowing nothing
+  the market doesn't, with a z-score; and for the flags, how often they shortened and their average move. Prices
+  are compared as margin-free probabilities, so a change in the overall margin isn't counted as a move. This
+  settles much faster than profit: every runner counts, not only winners, and a move says nothing about luck in
+  the race itself. The forecast is a printed prediction, not a price anyone could bet at, so it measures whether
+  we're ahead of the market, not what a bet would have made.
 
 ## 7. Where it stands (27 Nov 2026)
 

@@ -16,6 +16,17 @@ race on our favourite (model_rank 1) and on the market's (market_rank 1, SP
 for after_race, the forecast for site_pick), also settled at SP. Joint
 favourites split the unit, so each strategy stakes exactly 1 unit per race.
 
+Closing line value (site_pick only): did the market move our way between the
+race-morning forecast and SP? Each price as a margin-free probability, a
+runner's move is ln(SP probability / forecast probability), positive when it
+shortened. For the flags: their average move with a 95% range, and the share
+that shortened. For every runner we disagreed with the forecast about: the share
+whose move went our way (shortened when we rated it higher, drifted when lower),
+0.5 if we know nothing the market doesn't. It settles far faster than profit:
+every runner counts, not just winners. The forecast is a printed prediction,
+not a price anyone bet at, so this says whether we see the market's late
+information coming, not what a bet would have made.
+
 model_scorecard has one row per view, period (all time, each month, each
 day, each model version) and race group (all, flat, jumps). With few races the
 numbers swing a lot by chance, so the flags carry a z-score and a 95% range
@@ -152,6 +163,16 @@ def top_pick_profit(stake: Column) -> Column:
 def select_scorecard_aggregates() -> list[Column]:
   won = col("won")
   is_bet = col("undervalued") & col("sp_decimal").isNotNull()
+
+  # Closing line value: only site_pick has a price before SP to move from.
+  is_pre_race = col("view") == "site_pick"
+  move = ln(col("sp_prob") / col("market_prob"))
+  bet_move = when(is_pre_race & is_bet, move)
+  bet_shortened = when(is_pre_race & is_bet, (move > 0).cast("int"))
+  disagreement = ln(col("model_prob") / col("market_prob"))
+  is_moved_disagreement = is_pre_race & (move != 0) & (disagreement != 0)
+  went_our_way = (move > 0) == (disagreement > 0)
+  moved_our_way = when(is_moved_disagreement, went_our_way.cast("int"))
   bet_profit = (
     when(is_bet & won, col("sp_decimal") - lit(1.0))
     .when(is_bet, lit(-1.0))
@@ -183,6 +204,12 @@ def select_scorecard_aggregates() -> list[Column]:
     spark_sum(top_pick_profit(col("_model_pick_stake"))).alias("top_pick_profit_model"),
     spark_sum("_market_pick_stake").alias("_market_pick_staked"),
     spark_sum(top_pick_profit(col("_market_pick_stake"))).alias("top_pick_profit_market"),
+    avg(bet_move).alias("clv"),
+    stddev_samp(bet_move).alias("_clv_spread"),
+    count(bet_move).alias("_clv_bets"),
+    avg(bet_shortened).alias("clv_shortened"),
+    count(moved_our_way).alias("moved_runners"),
+    avg(moved_our_way).alias("moved_our_way"),
   ]
 
 
@@ -195,6 +222,12 @@ def select_scorecard_columns() -> list[Column]:
   wins_z = wins_above_expected / spark_sqrt(col("_wins_variance"))
   top_pick_roi_model = col("top_pick_profit_model") / col("_model_pick_staked")
   top_pick_roi_market = col("top_pick_profit_market") / col("_market_pick_staked")
+  clv_margin = lit(Z_95) * col("_clv_spread") / spark_sqrt(col("_clv_bets"))
+  # Against 0.5 (no information): a binomial z, treating runners as independent.
+  moved_runners = col("moved_runners")
+  has_moves = moved_runners > 0
+  moved_runners_or_null = when(has_moves, moved_runners).otherwise(lit(None))
+  moved_our_way_z = (col("moved_our_way") - lit(0.5)) / spark_sqrt(lit(0.25) / moved_runners_or_null)
 
   return [
     col("view"),
@@ -222,6 +255,13 @@ def select_scorecard_columns() -> list[Column]:
     top_pick_roi_model.alias("top_pick_roi_model"),
     col("top_pick_profit_market"),
     top_pick_roi_market.alias("top_pick_roi_market"),
+    col("clv"),
+    (col("clv") - clv_margin).alias("clv_low"),
+    (col("clv") + clv_margin).alias("clv_high"),
+    col("clv_shortened"),
+    moved_runners_or_null.alias("moved_runners"),
+    col("moved_our_way"),
+    moved_our_way_z.alias("moved_our_way_z"),
   ]
 
 

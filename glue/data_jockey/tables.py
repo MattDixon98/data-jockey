@@ -366,7 +366,14 @@ TABLES: dict[str, str] = {
           top_pick_profit_model   DOUBLE  COMMENT '1 unit per race on our favourite at SP (joint favourites split it)',
           top_pick_roi_model      DOUBLE  COMMENT 'top_pick_profit_model per unit staked',
           top_pick_profit_market  DOUBLE  COMMENT 'The same on the market favourite (SP, or the forecast for site_pick)',
-          top_pick_roi_market     DOUBLE  COMMENT 'top_pick_profit_market per unit staked'
+          top_pick_roi_market     DOUBLE  COMMENT 'top_pick_profit_market per unit staked',
+          clv                     DOUBLE  COMMENT 'site_pick: average ln(SP prob / forecast prob) of the flags, margin-free; > 0 = the market came our way',
+          clv_low                 DOUBLE  COMMENT '95% range on clv',
+          clv_high                DOUBLE,
+          clv_shortened           DOUBLE  COMMENT 'site_pick: share of flags whose SP probability beat the forecast probability',
+          moved_runners           BIGINT  COMMENT 'site_pick: runners we disagreed with the forecast about whose price moved by SP',
+          moved_our_way           DOUBLE  COMMENT 'Share of moved_runners that moved our way (shortened if we rated them higher); 0.5 = no edge',
+          moved_our_way_z         DOUBLE  COMMENT '(moved_our_way - 0.5) / its standard error; above ~2 is unlikely to be luck'
       ) USING iceberg
   """,
   # Calibration, all time: runners grouped by the probability we (or the

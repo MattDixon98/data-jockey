@@ -873,6 +873,37 @@ def test_scorecard_numbers_match_the_rows(out_of_sample):
     assert all(r.sp_prob is not None for r in rows)
 
 
+def test_closing_line_value_matches_the_rows(out_of_sample):
+  _, graded = out_of_sample
+  cards = {
+    r.view: r for r in model_scorecard(graded).collect()
+    if r.period_type == "all" and r.race_group == "all"
+  }
+
+  # After the race the market is SP: nothing to move from.
+  after_race = cards["after_race"]
+  clv_columns = ["clv", "clv_low", "clv_high", "clv_shortened", "moved_runners", "moved_our_way", "moved_our_way_z"]
+  assert all(getattr(after_race, name) is None for name in clv_columns)
+
+  rows = graded.where(col("view") == "site_pick").collect()
+  card = cards["site_pick"]
+  move = {r.ride_id: math.log(r.sp_prob / r.market_prob) for r in rows}
+  bets = [r for r in rows if r.undervalued and r.sp_decimal is not None]
+  if bets:
+    assert card.clv == pytest.approx(sum(move[r.ride_id] for r in bets) / len(bets))
+    assert card.clv_shortened == pytest.approx(sum(move[r.ride_id] > 0 for r in bets) / len(bets))
+  else:
+    assert card.clv is None
+
+  moved = [r for r in rows if move[r.ride_id] != 0 and r.model_prob != r.market_prob]
+  assert moved, "948004's prices moved between the race-morning crawl and SP"
+  our_way = [r for r in moved if (move[r.ride_id] > 0) == (r.model_prob > r.market_prob)]
+  share = len(our_way) / len(moved)
+  assert card.moved_runners == len(moved)
+  assert card.moved_our_way == pytest.approx(share)
+  assert card.moved_our_way_z == pytest.approx((share - 0.5) / math.sqrt(0.25 / len(moved)))
+
+
 def test_scorecard_breakdowns(out_of_sample):
   _, graded = out_of_sample
   keys = {(r.period_type, r.period, r.race_group) for r in model_scorecard(graded).collect()}
