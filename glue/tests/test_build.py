@@ -14,7 +14,7 @@ import math
 import shutil
 
 import pytest
-from pyspark.sql.functions import col, count, expr, to_date
+from pyspark.sql.functions import col, count, expr, lit, to_date
 from pyspark.sql.functions import sum as spark_sum
 
 from conftest import CARD_FILES, FIXTURES, MODEL, RACE_FILES, build_tables
@@ -816,7 +816,7 @@ def out_of_sample(snapshot_tables):
   odds = model_odds(snapshot_tables["runner_features"], [OLDER_MODEL])
   value = model_value(odds, snapshot_tables["odds_snapshots"], snapshot_tables["runners"], snapshot_tables["races"])
   value = value.localCheckpoint()
-  graded = graded_view_rows(value, snapshot_tables["races"]).localCheckpoint()
+  graded = graded_view_rows(value, snapshot_tables["races"], snapshot_tables["odds_history"]).localCheckpoint()
   return value, graded
 
 
@@ -836,7 +836,7 @@ def test_views_use_past_and_the_race_morning_row(out_of_sample):
 def test_site_pick_falls_back_to_t1(out_of_sample, snapshot_tables):
   value, _ = out_of_sample
   no_today = value.where(col("snapshot") != "today")
-  graded = graded_view_rows(no_today, snapshot_tables["races"])
+  graded = graded_view_rows(no_today, snapshot_tables["races"], snapshot_tables["odds_history"])
   site_pick = {r.snapshot for r in graded.where(col("view") == "site_pick").select("snapshot").distinct().collect()}
   assert site_pick == {"t-1"}
 
@@ -871,6 +871,65 @@ def test_scorecard_numbers_match_the_rows(out_of_sample):
       assert getattr(card, f"top_pick_roi_{source}") == pytest.approx(pick_profit)  # 1 race = 1 unit
     # SP is the same for both views: site_pick bets are settled at the race's SP too.
     assert all(r.sp_prob is not None for r in rows)
+
+
+def test_closing_line_value_matches_the_rows(out_of_sample):
+  _, graded = out_of_sample
+  cards = {
+    r.view: r for r in model_scorecard(graded).collect()
+    if r.period_type == "all" and r.race_group == "all"
+  }
+
+  # After the race the market is SP: nothing to move from.
+  after_race = cards["after_race"]
+  clv_columns = [
+    "clv", "clv_low", "clv_high", "clv_shortened", "moved_runners", "moved_our_way", "moved_our_way_z",
+    "open_moved_runners", "open_moved_our_way", "open_moved_our_way_z",
+  ]
+  assert all(getattr(after_race, name) is None for name in clv_columns)
+
+  rows = graded.where(col("view") == "site_pick").collect()
+  card = cards["site_pick"]
+  move = {r.ride_id: math.log(r.sp_prob / r.market_prob) for r in rows}
+  bets = [r for r in rows if r.undervalued and r.sp_decimal is not None]
+  if bets:
+    assert card.clv == pytest.approx(sum(move[r.ride_id] for r in bets) / len(bets))
+    assert card.clv_shortened == pytest.approx(sum(move[r.ride_id] > 0 for r in bets) / len(bets))
+  else:
+    assert card.clv is None
+
+  moved = [r for r in rows if move[r.ride_id] != 0 and r.model_prob != r.market_prob]
+  assert moved, "948004's prices moved between the race-morning crawl and SP"
+  our_way = [r for r in moved if (move[r.ride_id] > 0) == (r.model_prob > r.market_prob)]
+  share = len(our_way) / len(moved)
+  assert card.moved_runners == len(moved)
+  assert card.moved_our_way == pytest.approx(share)
+  assert card.moved_our_way_z == pytest.approx((share - 0.5) / math.sqrt(0.25 / len(moved)))
+
+  # From the on-course opening show instead (948004's past file has the shows).
+  assert all(r.open_prob is not None for r in rows)
+  assert sum(r.open_prob for r in rows) == pytest.approx(1.0)
+  open_move = {r.ride_id: math.log(r.sp_prob / r.open_prob) for r in rows}
+  open_moved = [r for r in rows if open_move[r.ride_id] != 0 and r.model_prob != r.open_prob]
+  assert open_moved
+  open_our_way = [r for r in open_moved if (open_move[r.ride_id] > 0) == (r.model_prob > r.open_prob)]
+  assert card.open_moved_runners == len(open_moved)
+  assert card.open_moved_our_way == pytest.approx(len(open_our_way) / len(open_moved))
+
+
+def test_opening_show_falls_back_to_sp(out_of_sample, snapshot_tables):
+  """948004: Tir Og (11/2) and Preparations had no on-course show. With no
+  shows at all, every opening price is the SP: nothing moved."""
+  value, _ = out_of_sample
+  no_shows = snapshot_tables["odds_history"].where(lit(False))
+  graded = graded_view_rows(value, snapshot_tables["races"], no_shows)
+  rows = graded.collect()
+  assert rows and all(r.open_prob == pytest.approx(r.sp_prob) for r in rows)
+  card = next(
+    r for r in model_scorecard(graded).collect()
+    if r.view == "site_pick" and r.period_type == "all" and r.race_group == "all"
+  )
+  assert card.open_moved_runners is None
 
 
 def test_scorecard_breakdowns(out_of_sample):

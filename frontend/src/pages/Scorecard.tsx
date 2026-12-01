@@ -4,6 +4,7 @@ import { useDailyScorecard, useScorecard } from "../api";
 import { Status } from "../components";
 import { percent, signedPercent } from "../format";
 import { RoiChart, lastYear, roiByDay } from "../roi";
+import type { ScorecardRow } from "../types";
 
 export default function Scorecard() {
   const query = useScorecard();
@@ -60,8 +61,52 @@ export default function Scorecard() {
           <p>No results yet.</p>
         )}
       </Status>
+      <MarketMoves rows={query.data ?? []} />
       <TopPickRoi />
     </>
+  );
+}
+
+/** Closing line value: did prices move our way between the race-morning forecast and SP? */
+function MarketMoves({ rows }: { rows: ScorecardRow[] }) {
+  const row = rows.find(
+    (r) => r.period_type === "all" && r.view === "site_pick" && r.race_group === "all",
+  );
+  if (!row?.moved_runners || row.moved_our_way === null) {
+    return null;
+  }
+  // clv is an average log move; as a change in the chance the market gives: e^clv - 1.
+  const chanceChange = (logMove: number | null) => (logMove === null ? null : Math.exp(logMove) - 1);
+
+  return (
+    <section className="panel">
+      <h2>Did the market come our way?</h2>
+      <p>
+        Between the race-morning forecast and the starting price, the runners we disagreed with the forecast
+        about moved our way {percent(row.moved_our_way)} of the time ({row.moved_runners} runners;{" "}
+        {row.moved_our_way_z !== null && `z = ${row.moved_our_way_z.toFixed(1)}`}). 50% would mean we know
+        nothing the market doesn't; a z-score above about 2 is unlikely to be luck.
+      </p>
+      {row.open_moved_runners && row.open_moved_our_way !== null ? (
+        <p>
+          A tougher test starts from the on-course opening show, a real market minutes before the off, instead
+          of the printed forecast: from there, {percent(row.open_moved_our_way)} moved our way (
+          {row.open_moved_runners} runners
+          {row.open_moved_our_way_z !== null && `; z = ${row.open_moved_our_way_z.toFixed(1)}`}).
+        </p>
+      ) : null}
+      {row.bets > 0 && row.clv !== null && (
+        <p>
+          Our undervalued picks shortened {percent(row.clv_shortened)} of the time, and the market's chance for
+          them changed by {signedPercent(chanceChange(row.clv))} on average (95% range{" "}
+          {signedPercent(chanceChange(row.clv_low))} to {signedPercent(chanceChange(row.clv_high))}).
+        </p>
+      )}
+      <p className="muted">
+        This settles much faster than profit, because every runner counts, not only winners. The forecast is a
+        printed prediction rather than a price anyone could bet at.
+      </p>
+    </section>
   );
 }
 

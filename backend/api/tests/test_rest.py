@@ -142,7 +142,11 @@ class ListTests(ApiTestCase):
 
   def test_track_record(self):
     self.assertEqual([row["bets"] for row in self.data("/scorecard/?view=after_race")], [10])
-    self.assertEqual(self.data("/scorecard/?view=site_pick"), [])
+    (site_pick,) = self.data("/scorecard/?view=site_pick")
+    self.assertEqual(
+      {key: site_pick[key] for key in ("clv", "clv_shortened", "moved_runners", "moved_our_way", "open_moved_our_way")},
+      {"clv": 0.05, "clv_shortened": 0.75, "moved_runners": 40, "moved_our_way": 0.6, "open_moved_our_way": 0.5},
+    )
     self.assertEqual([band["band_label"] for band in self.data("/calibration/")], ["0-5%"])
     self.assertEqual(self.data("/snapshot/"), {"built_at": "2026-11-19T07:30:00Z", "format_version": 1})
 

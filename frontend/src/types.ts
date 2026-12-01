@@ -113,6 +113,16 @@ export interface ScorecardRow {
   top_pick_profit_market: number | null;
   top_pick_roi_model: number | null;
   top_pick_roi_market: number | null;
+  clv: number | null;
+  clv_low: number | null;
+  clv_high: number | null;
+  clv_shortened: number | null;
+  moved_runners: number | null;
+  moved_our_way: number | null;
+  moved_our_way_z: number | null;
+  open_moved_runners: number | null;
+  open_moved_our_way: number | null;
+  open_moved_our_way_z: number | null;
 }
 
 export interface SnapshotInfo {

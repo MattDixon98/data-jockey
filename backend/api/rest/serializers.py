@@ -350,6 +350,16 @@ class ScorecardRowSerializer(serializers.ModelSerializer):
       "top_pick_roi_model",
       "top_pick_profit_market",
       "top_pick_roi_market",
+      "clv",
+      "clv_low",
+      "clv_high",
+      "clv_shortened",
+      "moved_runners",
+      "moved_our_way",
+      "moved_our_way_z",
+      "open_moved_runners",
+      "open_moved_our_way",
+      "open_moved_our_way_z",
     ]
 
 

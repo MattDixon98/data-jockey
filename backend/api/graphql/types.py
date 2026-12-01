@@ -295,6 +295,16 @@ class ScorecardRow:
   top_pick_roi_model: auto
   top_pick_profit_market: auto
   top_pick_roi_market: auto
+  clv: auto
+  clv_low: auto
+  clv_high: auto
+  clv_shortened: auto
+  moved_runners: auto
+  moved_our_way: auto
+  moved_our_way_z: auto
+  open_moved_runners: auto
+  open_moved_our_way: auto
+  open_moved_our_way_z: auto
 
 
 @strawberry_django.type(models.ModelCalibration, description="Predicted vs actual win rate per probability band.")
