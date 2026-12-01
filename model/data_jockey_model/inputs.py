@@ -60,6 +60,10 @@ INPUTS: dict[str, str] = {
   # crawled results only; the flag marks horses with none (neutral value).
   "log_recent_beaten": log_plus_one("recent_beaten_lengths"),
   "no_beaten_lengths": flag("NOT has_beaten_lengths"),
+  # The market's opinion at its recent runs: ln(1/SP), averaged over the last 3
+  # (margin left in); the flag marks horses with no priced run (neutral value).
+  "log_recent_sp_prob": "ln(recent_sp_prob)",
+  "no_sp_history": flag("NOT has_sp_history"),
   # Record
   "horse_win_rate": "horse_win_rate",
   "log_horse_runs": log_plus_one("horse_runs"),
