@@ -82,6 +82,9 @@ NEUTRAL_FORM = 0.5
 # distance, this neutral value plus has_beaten_lengths = false.
 MAX_BEATEN_LENGTHS = 30.0
 NEUTRAL_BEATEN_LENGTHS = 8.0
+# The SP probability at its last runs; with none known, this (about 9/1) plus
+# has_sp_history = false.
+NEUTRAL_SP_PROB = 0.1
 RECENT_RUNS = 3
 
 
@@ -179,6 +182,7 @@ KNOWN_RUN_COLUMNS = [
   "non_finisher_reason",
   "beaten_lengths",
   "ride_description",
+  "odds_decimal",
 ]
 
 
@@ -248,6 +252,13 @@ def horse_history(known: DataFrame) -> DataFrame:
     when(has_lengths, least(col("beaten_lengths"), lit(MAX_BEATEN_LENGTHS)))
     .otherwise(lit(None))
   )
+  # The market's chance for it at that run: 1 / SP (margin left in; no other
+  # runners' prices for listed runs to take it out with).
+  has_sp = col("odds_decimal") > 1
+  sp_prob = (
+    when(has_sp, lit(1.0) / col("odds_decimal"))
+    .otherwise(lit(None))
+  )
 
   df = known.select(
     "horse_id",
@@ -265,6 +276,7 @@ def horse_history(known: DataFrame) -> DataFrame:
     form_score.alias("form_score"),
     beaten.alias("beaten"),
     conv.had_trouble(col("ride_description")).cast("int").alias("trouble"),
+    sp_prob.alias("sp_prob"),
   )
 
   recent_runs = (
@@ -282,6 +294,7 @@ def horse_history(known: DataFrame) -> DataFrame:
     .withColumn("code_recent_form", avg("form_score").over(recent_code_runs))
     .withColumn("recent_beaten", avg("beaten").over(recent_runs))
     .withColumn("recent_trouble", spark_sum("trouble").over(recent_runs))
+    .withColumn("recent_sp_prob", avg("sp_prob").over(recent_runs))
   )
 
 
@@ -448,6 +461,9 @@ def select_runner_feature_columns() -> list[Column]:
   # No comment (or no known run): no trouble reported.
   last_trouble = coalesce(col("last_trouble") == 1, lit(False))
   recent_trouble_runs = coalesce(col("recent_trouble"), lit(0)).cast("int")
+  has_sp_history = col("last_sp_prob").isNotNull()
+  last_sp_prob = coalesce(col("last_sp_prob"), lit(NEUTRAL_SP_PROB))
+  recent_sp_prob = coalesce(col("recent_sp_prob"), lit(NEUTRAL_SP_PROB))
   recent_form = coalesce(col("recent_form"), lit(NEUTRAL_FORM))
   code_last_form = coalesce(col("code_last_form"), lit(NEUTRAL_FORM))
   code_recent_form = coalesce(col("code_recent_form"), lit(NEUTRAL_FORM))
@@ -564,6 +580,9 @@ def select_runner_feature_columns() -> list[Column]:
     recent_beaten_lengths.alias("recent_beaten_lengths"),
     last_trouble.alias("last_trouble"),
     recent_trouble_runs.alias("recent_trouble_runs"),
+    has_sp_history.alias("has_sp_history"),
+    last_sp_prob.alias("last_sp_prob"),
+    recent_sp_prob.alias("recent_sp_prob"),
   ]
 
 
@@ -638,6 +657,8 @@ def runner_features(
       "recent_beaten": last("recent_beaten", ignorenulls=True),
       "last_trouble": last("trouble", ignorenulls=True),
       "recent_trouble": last("recent_trouble", ignorenulls=True),
+      "last_sp_prob": last("sp_prob", ignorenulls=True),
+      "recent_sp_prob": last("recent_sp_prob", ignorenulls=True),
       "last_code": last("race_code", ignorenulls=True),
     },
   )

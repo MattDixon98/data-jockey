@@ -372,6 +372,9 @@ HISTORY_COLUMNS = [
   "recent_beaten_lengths",
   "last_trouble",
   "recent_trouble_runs",
+  "has_sp_history",
+  "last_sp_prob",
+  "recent_sp_prob",
   "has_lifetime_stats",
   "lifetime_runs",
   "lifetime_wins",
@@ -699,15 +702,16 @@ def test_known_runs_beaten_lengths(spark, tables):
 KNOWN_RUN_SCHEMA = (
   "horse_id bigint, race_id bigint, race_date date, run_type string, course_shortcode string, "
   "distance_yards int, going_shortcode string, official_rating int, runner_count int, finish_position int, "
-  "non_finisher_reason string, beaten_lengths double, ride_description string"
+  "non_finisher_reason string, beaten_lengths double, ride_description string, odds_decimal double"
 )
 
 
 def _history(spark, runs):
-  """horse_history for one horse's runs: (race_id, date, beaten lengths, comment)."""
+  """horse_history for one horse's runs: (race_id, date, beaten lengths, comment[, SP decimal])."""
   rows = [
-    (7, race_id, datetime.date.fromisoformat(day), "FLAT", "LIN", 1760, "GD", 70, 10, 3, None, lengths, comment)
-    for race_id, day, lengths, comment in runs
+    (7, run[0], datetime.date.fromisoformat(run[1]), "FLAT", "LIN", 1760, "GD", 70, 10, 3, None, *run[2:4],
+     run[4] if len(run) > 4 else None)
+    for run in runs
   ]
   return horse_history(spark.createDataFrame(rows, KNOWN_RUN_SCHEMA)).orderBy("race_date").collect()
 
@@ -736,6 +740,20 @@ def test_horse_history_trouble_in_running(spark):
   assert [r.trouble for r in history] == [1, None, 0, 1]
   # The last 3 runs: no comment, none, trouble.
   assert history[-1].recent_trouble == 1
+
+
+def test_horse_history_sp(spark):
+  history = _history(spark, [
+    (1, "2026-01-01", None, None, 5.0),  # 4/1
+    (2, "2026-02-01", None, None, None),  # no price
+    (3, "2026-03-01", None, None, 11.0),  # 10/1
+    (4, "2026-04-01", None, None, 2.0),  # evens
+  ])
+  assert history[0].sp_prob == pytest.approx(0.2)
+  assert history[1].sp_prob is None
+  assert history[3].sp_prob == pytest.approx(0.5)
+  # The last 3 runs, of those with a price: (1/11 + 1/2) / 2.
+  assert history[-1].recent_sp_prob == pytest.approx((1 / 11 + 0.5) / 2)
 
 
 def test_amended_result_is_used(snapshot_tables):

@@ -289,7 +289,10 @@ TABLES: dict[str, str] = {
           last_beaten_lengths DOUBLE  COMMENT 'Lengths behind the winner on the last run with one, capped at 30 (non-finisher = 30); 8 if none',
           recent_beaten_lengths DOUBLE COMMENT 'Average of that over the last 3 runs (those with one); 8 if none',
           last_trouble        BOOLEAN COMMENT 'The comment on its last run with one reports bad luck (hampered, short of room, slowly away...)',
-          recent_trouble_runs INT     COMMENT 'How many of its last 3 runs had trouble in running'
+          recent_trouble_runs INT     COMMENT 'How many of its last 3 runs had trouble in running',
+          has_sp_history      BOOLEAN COMMENT 'A known run has an SP',
+          last_sp_prob        DOUBLE  COMMENT '1 / SP at its last run with one (margin left in); 0.1 if none',
+          recent_sp_prob      DOUBLE  COMMENT 'Average of that over its last 3 runs; 0.1 if none'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
