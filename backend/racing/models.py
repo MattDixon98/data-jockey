@@ -321,6 +321,32 @@ class ModelScorecard(SnapshotModel):
     help_text="The same on the market favourite (SP, or the forecast for site_pick).",
   )
   top_pick_roi_market = models.FloatField(null=True, help_text="top_pick_profit_market per unit staked.")
+  clv = models.FloatField(
+    null=True,
+    help_text=(
+      "Closing line value, site_pick only: the flags' average ln(SP probability / forecast probability), both "
+      "margin-free. Above 0, the market moved our way by the off."
+    ),
+  )
+  clv_low = models.FloatField(null=True, help_text="95% range on clv.")
+  clv_high = models.FloatField(null=True)
+  clv_shortened = models.FloatField(
+    null=True, help_text="site_pick only: share of flags whose SP probability beat the forecast's."
+  )
+  moved_runners = models.BigIntegerField(
+    null=True,
+    help_text="site_pick only: runners we disagreed with the forecast about whose price moved by SP.",
+  )
+  moved_our_way = models.FloatField(
+    null=True,
+    help_text=(
+      "Share of moved_runners that moved our way (shortened when we rated them above the forecast, drifted "
+      "when below). 0.5 = we know nothing the market doesn't."
+    ),
+  )
+  moved_our_way_z = models.FloatField(
+    null=True, help_text="(moved_our_way - 0.5) / its standard error; above about 2 is unlikely to be luck."
+  )
 
   class Meta(SnapshotModel.Meta):
     db_table = "model_scorecard"
