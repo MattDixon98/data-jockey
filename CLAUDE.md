@@ -93,7 +93,8 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
 1. **Crawl** ([crawlers/src/crawl-day.ts](crawlers/src/crawl-day.ts)): for one date, fetch the
    racecard from the Sporting Life JSON API, then each race (500 ms delay between requests).
    EventBridge runs the Lambda daily at 06:00–06:20 Europe/London with offsets -1..+3.
-   Lambda event: `{"offset": n}` or `{"date": "YYYY-MM-DD"}` (backfill).
+   Lambda event: `{"offset": n}` or `{"date": "YYYY-MM-DD"}` (backfill). **Files crawled long after the race hold
+   some data as of the crawl** (`previous_results` = latest 6 runs, `horse_lifetime_stats` = current counts).
 2. **Raw S3 layout** (`generateS3FileName` in [s3-storage.ts](crawlers/src/utilities/s3-storage.ts)):
    `{past|today|future}/{racecards|races}/date=YYYY-MM-DD/{name}[-t-N].json`.
    Phase is derived from the date relative to today (UK time). Future files get a
