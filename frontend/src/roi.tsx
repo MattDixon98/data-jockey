@@ -109,7 +109,7 @@ interface Tick {
 
 // Calendar steps for the x-axis, finest first: every n days, then the 1st of every
 // n months (Jan-aligned, so 3 months = quarters).
-const DAY_STEPS = [1, 2, 3, 7, 14];
+const DAY_STEPS = [1, 2, 3, 4, 5, 7];
 const MONTH_STEPS = [1, 2, 3, 6, 12];
 
 // "Dec", with the year on January and on the ends ("Nov 2026"), so every year is named.
@@ -147,7 +147,7 @@ function dayTicksFromEnd(tMin: number, tMax: number, step: number): Tick[] {
 }
 
 /**
- * The x-axis labels, always evenly spaced. Up to two weeks apart: the finest of
+ * The x-axis labels, always evenly spaced. Up to a week apart: the finest of
  * `DAY_STEPS` whose labels have room and that keeps the total within `maxLabels`, counted
  * back from the last day, so the axis only shifts along by a day each morning (the first
  * day is labelled only when it falls on the step). Beyond that, calendar months: always
