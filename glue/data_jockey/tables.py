@@ -113,7 +113,8 @@ TABLES: dict[str, str] = {
           insights                ARRAY<STRING>  COMMENT 'e.g. HOT_JOCKEY, FIRST_TIME_HOOD',
           snapshot                STRING  COMMENT 'Crawl the row is from: past, today, t-1, t-2 or t-3',
           finish_distance         STRING  COMMENT 'Raw distance to the finisher in front, e.g. nk, 1 ¾; NULL for the winner',
-          beaten_lengths          DOUBLE  COMMENT 'Lengths behind the first past the post (sum of the gaps above, line order); NULL if a gap is missing'
+          beaten_lengths          DOUBLE  COMMENT 'Lengths behind the first past the post (sum of the gaps above, line order); NULL if a gap is missing',
+          ride_description        STRING  COMMENT 'In-running comment, e.g. Slowly away, hampered 2f out, kept on'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
@@ -173,7 +174,8 @@ TABLES: dict[str, str] = {
           weight_lbs          INT,
           official_rating     INT     COMMENT 'BHA rating at the time (source field bha)',
           odds                STRING,
-          odds_decimal        DOUBLE
+          odds_decimal        DOUBLE,
+          ride_description    STRING  COMMENT 'In-running comment'
       ) USING iceberg
       PARTITIONED BY (years(race_date))
   """,
@@ -285,7 +287,9 @@ TABLES: dict[str, str] = {
           lifetime_win_rate   DOUBLE  COMMENT 'Shrunk towards 10% (3 runs of prior)',
           has_beaten_lengths  BOOLEAN COMMENT 'A known run has a beaten distance (our own crawled results only)',
           last_beaten_lengths DOUBLE  COMMENT 'Lengths behind the winner on the last run with one, capped at 30 (non-finisher = 30); 8 if none',
-          recent_beaten_lengths DOUBLE COMMENT 'Average of that over the last 3 runs (those with one); 8 if none'
+          recent_beaten_lengths DOUBLE COMMENT 'Average of that over the last 3 runs (those with one); 8 if none',
+          last_trouble        BOOLEAN COMMENT 'The comment on its last run with one reports bad luck (hampered, short of room, slowly away...)',
+          recent_trouble_runs INT     COMMENT 'How many of its last 3 runs had trouble in running'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,

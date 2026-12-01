@@ -367,6 +367,11 @@ NULLABLE_FEATURE_COLUMNS = {
 # Built from earlier races only, so the same for every snapshot of a ride.
 HISTORY_COLUMNS = [
   "horse_runs",
+  "has_beaten_lengths",
+  "last_beaten_lengths",
+  "recent_beaten_lengths",
+  "last_trouble",
+  "recent_trouble_runs",
   "has_lifetime_stats",
   "lifetime_runs",
   "lifetime_wins",
@@ -691,6 +696,22 @@ def test_known_runs_beaten_lengths(spark, tables):
   assert listed.where(col("beaten_lengths").isNotNull()).count() == 0
 
 
+KNOWN_RUN_SCHEMA = (
+  "horse_id bigint, race_id bigint, race_date date, run_type string, course_shortcode string, "
+  "distance_yards int, going_shortcode string, official_rating int, runner_count int, finish_position int, "
+  "non_finisher_reason string, beaten_lengths double, ride_description string"
+)
+
+
+def _history(spark, runs):
+  """horse_history for one horse's runs: (race_id, date, beaten lengths, comment)."""
+  rows = [
+    (7, race_id, datetime.date.fromisoformat(day), "FLAT", "LIN", 1760, "GD", 70, 10, 3, None, lengths, comment)
+    for race_id, day, lengths, comment in runs
+  ]
+  return horse_history(spark.createDataFrame(rows, KNOWN_RUN_SCHEMA)).orderBy("race_date").collect()
+
+
 def test_horse_history_beaten_lengths(spark):
   runs = [
     # race_id, date, beaten lengths (None = a listed run)
@@ -699,19 +720,22 @@ def test_horse_history_beaten_lengths(spark):
     (3, "2026-03-01", 45.0),  # capped at 30
     (4, "2026-04-01", 4.0),
   ]
-  rows = [
-    (7, race_id, datetime.date.fromisoformat(day), "FLAT", "LIN", 1760, "GD", 70, 10, 3, None, lengths)
-    for race_id, day, lengths in runs
-  ]
-  schema = (
-    "horse_id bigint, race_id bigint, race_date date, run_type string, course_shortcode string, "
-    "distance_yards int, going_shortcode string, official_rating int, runner_count int, finish_position int, "
-    "non_finisher_reason string, beaten_lengths double"
-  )
-  history = horse_history(spark.createDataFrame(rows, schema)).orderBy("race_date").collect()
+  history = _history(spark, [(race_id, day, lengths, None) for race_id, day, lengths in runs])
   assert [r.beaten for r in history] == [2.0, None, 30.0, 4.0]
   # The last 3 runs' average, of those with a distance: (30 + 4) / 2.
   assert history[-1].recent_beaten == pytest.approx(17.0)
+
+
+def test_horse_history_trouble_in_running(spark):
+  history = _history(spark, [
+    (1, "2026-01-01", None, "Slowly away, headway 2f out, kept on"),
+    (2, "2026-02-01", None, None),
+    (3, "2026-03-01", None, "Led, headed 1f out, no extra"),
+    (4, "2026-04-01", None, "Midfield, short of room over 1f out, ran on"),
+  ])
+  assert [r.trouble for r in history] == [1, None, 0, 1]
+  # The last 3 runs: no comment, none, trouble.
+  assert history[-1].recent_trouble == 1
 
 
 def test_amended_result_is_used(snapshot_tables):

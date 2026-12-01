@@ -436,6 +436,27 @@ def test_lengths(spark, raw, expected):
     assert result == pytest.approx(expected)
 
 
+@pytest.mark.parametrize(
+  "raw, expected",
+  [
+    ("Slowly away, headway 2f out, kept on", True),
+    ("Midfield, short of room over 1f out, ran on", True),
+    ("Held up, not clear run 2f out, switched left, finished well", True),
+    ("Towards rear, badly hampered 3rd, ridden 4 out", True),
+    ("Dwelt, always behind", True),
+    ("Missed the break, soon recovered", True),
+    ("Led, headed 3 out, soon ridden, regained lead 2 out", False),
+    ("In rear, mistake 1st, pulled up before 3 out", False),  # the horse's own error
+    ("Towards rear, switched to outer over 1f out, kept on", False),
+    ("Unchecked progress", False),  # word boundaries
+    ("", None),
+    (None, None),
+  ],
+)
+def test_had_trouble(spark, raw, expected):
+  assert convert(spark, c.had_trouble, raw) == expected
+
+
 @pytest.mark.parametrize("raw, expected", [("Good", "Good"), ("", None), ("   ", None), (None, None)])
 def test_empty_to_null(spark, raw, expected):
   assert convert(spark, c.empty_to_null, raw) == expected

@@ -32,6 +32,7 @@ def select_runner_columns() -> list[Column]:
     from_past(finish_position).alias("finish_position"),
     from_past(non_finisher_reason).alias("non_finisher_reason"),
     from_past(conv.empty_to_null(col("ride.finish_distance"))).alias("finish_distance"),
+    from_past(conv.empty_to_null(col("ride.ride_description"))).alias("ride_description"),
     col("ride.horse.age").alias("horse_age"),
     conv.empty_to_null(col("ride.handicap")).alias("weight"),
     conv.weight_lbs(col("ride.handicap")).alias("weight_lbs"),

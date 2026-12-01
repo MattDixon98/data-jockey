@@ -178,6 +178,7 @@ KNOWN_RUN_COLUMNS = [
   "finish_position",
   "non_finisher_reason",
   "beaten_lengths",
+  "ride_description",
 ]
 
 
@@ -263,6 +264,7 @@ def horse_history(known: DataFrame) -> DataFrame:
     is_place.alias("is_place"),
     form_score.alias("form_score"),
     beaten.alias("beaten"),
+    conv.had_trouble(col("ride_description")).cast("int").alias("trouble"),
   )
 
   recent_runs = (
@@ -279,6 +281,7 @@ def horse_history(known: DataFrame) -> DataFrame:
     df.withColumn("recent_form", avg("form_score").over(recent_runs))
     .withColumn("code_recent_form", avg("form_score").over(recent_code_runs))
     .withColumn("recent_beaten", avg("beaten").over(recent_runs))
+    .withColumn("recent_trouble", spark_sum("trouble").over(recent_runs))
   )
 
 
@@ -442,6 +445,9 @@ def select_runner_feature_columns() -> list[Column]:
   has_beaten_lengths = col("last_beaten").isNotNull()
   last_beaten_lengths = coalesce(col("last_beaten"), lit(NEUTRAL_BEATEN_LENGTHS))
   recent_beaten_lengths = coalesce(col("recent_beaten"), lit(NEUTRAL_BEATEN_LENGTHS))
+  # No comment (or no known run): no trouble reported.
+  last_trouble = coalesce(col("last_trouble") == 1, lit(False))
+  recent_trouble_runs = coalesce(col("recent_trouble"), lit(0)).cast("int")
   recent_form = coalesce(col("recent_form"), lit(NEUTRAL_FORM))
   code_last_form = coalesce(col("code_last_form"), lit(NEUTRAL_FORM))
   code_recent_form = coalesce(col("code_recent_form"), lit(NEUTRAL_FORM))
@@ -556,6 +562,8 @@ def select_runner_feature_columns() -> list[Column]:
     has_beaten_lengths.alias("has_beaten_lengths"),
     last_beaten_lengths.alias("last_beaten_lengths"),
     recent_beaten_lengths.alias("recent_beaten_lengths"),
+    last_trouble.alias("last_trouble"),
+    recent_trouble_runs.alias("recent_trouble_runs"),
   ]
 
 
@@ -628,6 +636,8 @@ def runner_features(
       "recent_form": last("recent_form", ignorenulls=True),
       "last_beaten": last("beaten", ignorenulls=True),
       "recent_beaten": last("recent_beaten", ignorenulls=True),
+      "last_trouble": last("trouble", ignorenulls=True),
+      "recent_trouble": last("recent_trouble", ignorenulls=True),
       "last_code": last("race_code", ignorenulls=True),
     },
   )
