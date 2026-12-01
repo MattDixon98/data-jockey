@@ -292,7 +292,11 @@ TABLES: dict[str, str] = {
           recent_trouble_runs INT     COMMENT 'How many of its last 3 runs had trouble in running',
           has_sp_history      BOOLEAN COMMENT 'A known run has an SP',
           last_sp_prob        DOUBLE  COMMENT '1 / SP at its last run with one (margin left in); 0.1 if none',
-          recent_sp_prob      DOUBLE  COMMENT 'Average of that over its last 3 runs; 0.1 if none'
+          recent_sp_prob      DOUBLE  COMMENT 'Average of that over its last 3 runs; 0.1 if none',
+          has_class_change    BOOLEAN COMMENT 'Both this race and its last classified run have a class',
+          class_drop          INT     COMMENT 'This race class minus its last run class (class 1 = top): > 0 = down in class; 0 if unknown',
+          has_winning_mark    BOOLEAN COMMENT 'It has won in this race type with a rating, and is rated now',
+          winning_mark_gap    INT     COMMENT 'Rating at its last win in this race type minus its rating now (lb): > 0 = below a winning mark; 0 if unknown'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,

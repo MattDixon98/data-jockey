@@ -375,6 +375,8 @@ HISTORY_COLUMNS = [
   "has_sp_history",
   "last_sp_prob",
   "recent_sp_prob",
+  "has_class_change",
+  "class_drop",
   "has_lifetime_stats",
   "lifetime_runs",
   "lifetime_wins",
@@ -702,16 +704,18 @@ def test_known_runs_beaten_lengths(spark, tables):
 KNOWN_RUN_SCHEMA = (
   "horse_id bigint, race_id bigint, race_date date, run_type string, course_shortcode string, "
   "distance_yards int, going_shortcode string, official_rating int, runner_count int, finish_position int, "
-  "non_finisher_reason string, beaten_lengths double, ride_description string, odds_decimal double"
+  "non_finisher_reason string, beaten_lengths double, ride_description string, odds_decimal double, "
+  "race_class int"
 )
 
 
 def _history(spark, runs):
-  """horse_history for one horse's runs: (race_id, date, beaten lengths, comment[, SP decimal])."""
+  """horse_history for one horse's runs: (race_id, date, beaten lengths, comment[, SP decimal[, class]])."""
+  padded = [tuple(run) + (None,) * (6 - len(run)) for run in runs]
   rows = [
-    (7, run[0], datetime.date.fromisoformat(run[1]), "FLAT", "LIN", 1760, "GD", 70, 10, 3, None, *run[2:4],
-     run[4] if len(run) > 4 else None)
-    for run in runs
+    (7, race_id, datetime.date.fromisoformat(day), "FLAT", "LIN", 1760, "GD", 70, 10, 3, None, lengths, comment,
+     sp, race_class)
+    for race_id, day, lengths, comment, sp, race_class in padded
   ]
   return horse_history(spark.createDataFrame(rows, KNOWN_RUN_SCHEMA)).orderBy("race_date").collect()
 
@@ -754,6 +758,44 @@ def test_horse_history_sp(spark):
   assert history[3].sp_prob == pytest.approx(0.5)
   # The last 3 runs, of those with a price: (1/11 + 1/2) / 2.
   assert history[-1].recent_sp_prob == pytest.approx((1 / 11 + 0.5) / 2)
+
+
+def test_horse_history_class_and_winning_mark(spark):
+  # Every run in _history is 3rd off 70: no winning mark, the class carried.
+  history = _history(spark, [(1, "2026-01-01", None, None, None, 4), (2, "2026-02-01", None, None, None, None)])
+  assert [r.run_class for r in history] == [4, None]
+  assert all(r.win_rating is None for r in history)
+
+
+def test_runner_features_class_drop_and_winning_mark(tables):
+  """947829 (UK, a class 5 handicap hurdle): each runner against its own previous_results."""
+  race = json.loads(next(path for path in RACE_FILES if path.name == f"{UK_RACE}.json").read_text())
+  race_date = race["race_summary"]["date"]
+  this_class = int(race["race_summary"]["race_class"])
+  features = {r["horse_id"]: r for r in _rows(tables["runner_features"], race_id=UK_RACE)}
+  assert features
+  checked_marks = 0
+  for ride in race["rides"]:
+    horse_id = ride["horse"]["horse_reference"]["id"]
+    if horse_id not in features:
+      continue
+    row = features[horse_id]
+    earlier = sorted(
+      (run for run in ride["horse"]["previous_results"] if run["date"] < race_date),
+      key=lambda run: run["date"],
+    )
+    classes = [int(run["race_class"]) for run in earlier if (run.get("race_class") or "").isdigit()]
+    if classes:
+      assert (row["has_class_change"], row["class_drop"]) == (True, this_class - classes[-1]), horse_id
+    else:
+      assert (row["has_class_change"], row["class_drop"]) == (False, 0), horse_id
+    wins = [run for run in earlier if run.get("position") == 1 and run["run_type"] == "HURDLE" and run.get("bha")]
+    if wins and ride.get("official_rating"):
+      assert row["winning_mark_gap"] == int(wins[-1]["bha"]) - ride["official_rating"], horse_id
+      checked_marks += 1
+    else:
+      assert (row["has_winning_mark"], row["winning_mark_gap"]) == (False, 0), horse_id
+  assert checked_marks > 0
 
 
 def test_amended_result_is_used(snapshot_tables):

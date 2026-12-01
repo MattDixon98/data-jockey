@@ -156,6 +156,7 @@ def targets(all_race_files: DataFrame, races: DataFrame) -> DataFrame:
     "has_handicap",
     "course_id",
     "surface",
+    "race_class",
     col("going_shortcode").alias("card_going_shortcode"),
   )
   df = df.join(race_info, "race_id")
@@ -183,6 +184,7 @@ KNOWN_RUN_COLUMNS = [
   "beaten_lengths",
   "ride_description",
   "odds_decimal",
+  "race_class",
 ]
 
 
@@ -198,6 +200,7 @@ def own_runs(runners: DataFrame, races: DataFrame, courses: DataFrame) -> DataFr
     col("race_type").alias("run_type"),
     "distance_yards",
     "going_shortcode",
+    "race_class",
   )
   course_codes = courses.select("course_id", col("shortcode").alias("course_shortcode"))
 
@@ -252,6 +255,11 @@ def horse_history(known: DataFrame) -> DataFrame:
     when(has_lengths, least(col("beaten_lengths"), lit(MAX_BEATEN_LENGTHS)))
     .otherwise(lit(None))
   )
+  # The rating it won off (wins only): its "winning mark".
+  win_rating = (
+    when(is_win == 1, col("official_rating"))
+    .otherwise(lit(None))
+  )
   # The market's chance for it at that run: 1 / SP (margin left in; no other
   # runners' prices for listed runs to take it out with).
   has_sp = col("odds_decimal") > 1
@@ -277,6 +285,8 @@ def horse_history(known: DataFrame) -> DataFrame:
     beaten.alias("beaten"),
     conv.had_trouble(col("ride_description")).cast("int").alias("trouble"),
     sp_prob.alias("sp_prob"),
+    col("race_class").alias("run_class"),
+    win_rating.alias("win_rating"),
   )
 
   recent_runs = (
@@ -464,6 +474,16 @@ def select_runner_feature_columns() -> list[Column]:
   has_sp_history = col("last_sp_prob").isNotNull()
   last_sp_prob = coalesce(col("last_sp_prob"), lit(NEUTRAL_SP_PROB))
   recent_sp_prob = coalesce(col("recent_sp_prob"), lit(NEUTRAL_SP_PROB))
+  # Class 1 is the top: this race's class minus its last run's, so > 0 = down
+  # in class (easier company). Unclassified races (most of Ireland) have none.
+  class_change = col("race_class") - col("last_class")
+  has_class_change = class_change.isNotNull()
+  class_drop = coalesce(class_change, lit(0)).cast("int")
+  # The rating it last won off in this race type, minus its rating now: > 0 =
+  # rated below a mark it has won off. Ratings are per race type (as rating_change).
+  mark_gap = col("last_win_type_rating") - col("official_rating")
+  has_winning_mark = mark_gap.isNotNull()
+  winning_mark_gap = coalesce(mark_gap, lit(0)).cast("int")
   recent_form = coalesce(col("recent_form"), lit(NEUTRAL_FORM))
   code_last_form = coalesce(col("code_last_form"), lit(NEUTRAL_FORM))
   code_recent_form = coalesce(col("code_recent_form"), lit(NEUTRAL_FORM))
@@ -583,6 +603,10 @@ def select_runner_feature_columns() -> list[Column]:
     has_sp_history.alias("has_sp_history"),
     last_sp_prob.alias("last_sp_prob"),
     recent_sp_prob.alias("recent_sp_prob"),
+    has_class_change.alias("has_class_change"),
+    class_drop.alias("class_drop"),
+    has_winning_mark.alias("has_winning_mark"),
+    winning_mark_gap.alias("winning_mark_gap"),
   ]
 
 
@@ -658,6 +682,7 @@ def runner_features(
       "last_trouble": last("trouble", ignorenulls=True),
       "recent_trouble": last("recent_trouble", ignorenulls=True),
       "last_sp_prob": last("sp_prob", ignorenulls=True),
+      "last_class": last("run_class", ignorenulls=True),
       "recent_sp_prob": last("recent_sp_prob", ignorenulls=True),
       "last_code": last("race_code", ignorenulls=True),
     },
@@ -680,6 +705,7 @@ def runner_features(
       "type_runs": spark_sum("run"),
       "type_wins": spark_sum("is_win"),
       "last_type_rating": last("run_rating", ignorenulls=True),
+      "last_win_type_rating": last("win_rating", ignorenulls=True),
     },
   )
   history = [
