@@ -55,6 +55,10 @@ INPUTS: dict[str, str] = {
   "log_days_since_run_sq": f"{log_plus_one('days_since_run')} * {log_plus_one('days_since_run')}",
   # Last run in the other code (flat vs jumps): its form says less about this race.
   "switched_code": flag("switched_code"),
+  # Lengths behind the winner over the last 3 runs (capped at 30), from our own
+  # crawled results only; the flag marks horses with none (neutral value).
+  "log_recent_beaten": log_plus_one("recent_beaten_lengths"),
+  "no_beaten_lengths": flag("NOT has_beaten_lengths"),
   # Record
   "horse_win_rate": "horse_win_rate",
   "log_horse_runs": log_plus_one("horse_runs"),
