@@ -14,7 +14,9 @@ Tried and left out (27 Nov, scripts/train_local.py comparisons, TODO "Model
 improvements" 4): form per code, jockey/trainer 14/30-day form, the source's
 insights flags (first-time headgear, hot jockey/trainer, wind surgery...) and
 draw bias. Their runner_features columns stay, to retry with more history.
-Also tried 1 Dec: trouble in running (last_trouble, x last_form, recent_trouble_runs).
+Also tried 1 Dec: trouble in running (last_trouble, x last_form, recent_trouble_runs);
+class_drop (-0.0068 ± 0.0040, just short: retry with the backfill); winning_mark_gap
+(worse).
 """
 
 from __future__ import annotations
