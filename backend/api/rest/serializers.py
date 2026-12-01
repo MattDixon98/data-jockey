@@ -357,6 +357,9 @@ class ScorecardRowSerializer(serializers.ModelSerializer):
       "moved_runners",
       "moved_our_way",
       "moved_our_way_z",
+      "open_moved_runners",
+      "open_moved_our_way",
+      "open_moved_our_way_z",
     ]
 
 

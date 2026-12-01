@@ -347,6 +347,21 @@ class ModelScorecard(SnapshotModel):
   moved_our_way_z = models.FloatField(
     null=True, help_text="(moved_our_way - 0.5) / its standard error; above about 2 is unlikely to be luck."
   )
+  open_moved_runners = models.BigIntegerField(
+    null=True,
+    help_text=(
+      "site_pick only: runners we disagreed with the on-course opening show about whose price moved by SP "
+      "(a runner with no show counts at its SP)."
+    ),
+  )
+  open_moved_our_way = models.FloatField(
+    null=True,
+    help_text=(
+      "Share of open_moved_runners that moved our way. Fairer than moved_our_way: the opening show is a real "
+      "market, the forecast a printed prediction. 0.5 = nothing the on-course market lacks."
+    ),
+  )
+  open_moved_our_way_z = models.FloatField(null=True, help_text="(open_moved_our_way - 0.5) / its standard error.")
 
   class Meta(SnapshotModel.Meta):
     db_table = "model_scorecard"

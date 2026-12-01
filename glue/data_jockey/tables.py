@@ -373,7 +373,10 @@ TABLES: dict[str, str] = {
           clv_shortened           DOUBLE  COMMENT 'site_pick: share of flags whose SP probability beat the forecast probability',
           moved_runners           BIGINT  COMMENT 'site_pick: runners we disagreed with the forecast about whose price moved by SP',
           moved_our_way           DOUBLE  COMMENT 'Share of moved_runners that moved our way (shortened if we rated them higher); 0.5 = no edge',
-          moved_our_way_z         DOUBLE  COMMENT '(moved_our_way - 0.5) / its standard error; above ~2 is unlikely to be luck'
+          moved_our_way_z         DOUBLE  COMMENT '(moved_our_way - 0.5) / its standard error; above ~2 is unlikely to be luck',
+          open_moved_runners      BIGINT  COMMENT 'site_pick: runners we disagreed with the on-course opening show about whose price moved by SP',
+          open_moved_our_way      DOUBLE  COMMENT 'Share of open_moved_runners that moved our way; 0.5 = nothing the on-course market lacks',
+          open_moved_our_way_z    DOUBLE  COMMENT '(open_moved_our_way - 0.5) / its standard error'
       ) USING iceberg
   """,
   # Calibration, all time: runners grouped by the probability we (or the

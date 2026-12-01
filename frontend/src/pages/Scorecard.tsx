@@ -87,6 +87,14 @@ function MarketMoves({ rows }: { rows: ScorecardRow[] }) {
         {row.moved_our_way_z !== null && `z = ${row.moved_our_way_z.toFixed(1)}`}). 50% would mean we know
         nothing the market doesn't; a z-score above about 2 is unlikely to be luck.
       </p>
+      {row.open_moved_runners && row.open_moved_our_way !== null ? (
+        <p>
+          A tougher test starts from the on-course opening show, a real market minutes before the off, instead
+          of the printed forecast: from there, {percent(row.open_moved_our_way)} moved our way (
+          {row.open_moved_runners} runners
+          {row.open_moved_our_way_z !== null && `; z = ${row.open_moved_our_way_z.toFixed(1)}`}).
+        </p>
+      ) : null}
       {row.bets > 0 && row.clv !== null && (
         <p>
           Our undervalued picks shortened {percent(row.clv_shortened)} of the time, and the market's chance for

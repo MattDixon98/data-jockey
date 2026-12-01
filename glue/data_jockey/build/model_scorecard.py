@@ -27,6 +27,14 @@ every runner counts, not just winners. The forecast is a printed prediction,
 not a price anyone bet at, so this says whether we see the market's late
 information coming, not what a bet would have made.
 
+The forecast is also a weaker guide than SP, so moving "our way" from it
+partly means being closer to SP than the forecast was. The fairer test starts
+from a real market: the on-course opening show (odds_history seq 1, minutes
+before the off), margin removed the same way. Of the runners we disagreed with
+the opening show about, the share that moved our way by SP (open_moved_*,
+site_pick only). A runner with no show (it happens, even to fancied ones)
+counts at its SP: no move.
+
 model_scorecard has one row per view, period (all time, each month, each
 day, each model version) and race group (all, flat, jumps). With few races the
 numbers swing a lot by chance, so the flags carry a z-score and a 95% range
@@ -55,6 +63,8 @@ from pyspark.sql.functions import rank as spark_rank
 from pyspark.sql.functions import sqrt as spark_sqrt
 from pyspark.sql.functions import sum as spark_sum
 
+from data_jockey.build.model_value import with_market_probabilities
+
 # Probability bands for model_calibration (lower bound inclusive).
 CALIBRATION_BANDS = [0.0, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0]
 # 95% of a normal distribution lies within this many standard errors.
@@ -78,10 +88,39 @@ def site_pick_rows(value: DataFrame) -> DataFrame:
   return pre_race.where(wanted).drop("_has_today").withColumn("view", lit("site_pick"))
 
 
-def graded_view_rows(value: DataFrame, races: DataFrame) -> DataFrame:
+def with_opening_show(df: DataFrame, odds_history: DataFrame) -> DataFrame:
+  """open_prob for each row: its opening-show price (odds_history seq 1), or
+  its SP if it had no show (some runners, even fancied ones, have none: counted
+  as no move), margin removed with Shin's method per view and race, as SP's is.
+  NULL for a race where a runner has neither."""
+  shows = odds_history.where((col("seq") == 1) & (col("odds_decimal") > 1)).select(
+    "ride_id",
+    col("odds_decimal").alias("_show_decimal"),
+  )
+  df = df.join(shows, "ride_id", "left")
+  open_decimal = coalesce(col("_show_decimal"), col("sp_decimal"))
+  prices = df.select(
+    "ride_id",
+    "race_id",
+    col("view").alias("snapshot"),  # with_market_probabilities works per race and "snapshot"
+    open_decimal.alias("market_odds_decimal"),
+  )
+  view_race = Window.partitionBy("race_id", "snapshot")
+  missing = spark_sum((~(col("market_odds_decimal") > 1) | col("market_odds_decimal").isNull()).cast("int"))
+  prices = prices.withColumn("_missing", missing.over(view_race)).where(col("_missing") == 0).drop("_missing")
+  probs = with_market_probabilities(prices).select(
+    "ride_id",
+    col("snapshot").alias("view"),
+    col("market_prob").alias("open_prob"),
+  )
+  return df.drop("_show_decimal").join(probs, ["ride_id", "view"], "left")
+
+
+def graded_view_rows(value: DataFrame, races: DataFrame, odds_history: DataFrame) -> DataFrame:
   """Both views' rows for out-of-sample races that have been run (exactly one
   winner among the view's runners), with each runner's SP and SP probability,
-  our and the market's rank in the race, and its race group."""
+  its opening-show probability, our and the market's rank in the race, and its
+  race group."""
   after_race = value.where(col("snapshot") == "past").withColumn("view", lit("after_race"))
   df = after_race.unionByName(site_pick_rows(value))
   df = df.where(~col("in_sample") & col("won").isNotNull())
@@ -97,6 +136,7 @@ def graded_view_rows(value: DataFrame, races: DataFrame) -> DataFrame:
     col("market_prob").alias("sp_prob"),
   )
   df = df.join(sp, "ride_id", "left")
+  df = with_opening_show(df, odds_history)
 
   by_model = Window.partitionBy("view", "race_id").orderBy(col("model_prob").desc())
   by_market = Window.partitionBy("view", "race_id").orderBy(col("market_prob").desc())
@@ -173,6 +213,12 @@ def select_scorecard_aggregates() -> list[Column]:
   is_moved_disagreement = is_pre_race & (move != 0) & (disagreement != 0)
   went_our_way = (move > 0) == (disagreement > 0)
   moved_our_way = when(is_moved_disagreement, went_our_way.cast("int"))
+  # The same from the on-course opening show instead of the forecast.
+  open_move = ln(col("sp_prob") / col("open_prob"))
+  open_disagreement = ln(col("model_prob") / col("open_prob"))
+  is_open_moved_disagreement = is_pre_race & (open_move != 0) & (open_disagreement != 0)
+  open_went_our_way = (open_move > 0) == (open_disagreement > 0)
+  open_moved_our_way = when(is_open_moved_disagreement, open_went_our_way.cast("int"))
   bet_profit = (
     when(is_bet & won, col("sp_decimal") - lit(1.0))
     .when(is_bet, lit(-1.0))
@@ -210,6 +256,8 @@ def select_scorecard_aggregates() -> list[Column]:
     avg(bet_shortened).alias("clv_shortened"),
     count(moved_our_way).alias("moved_runners"),
     avg(moved_our_way).alias("moved_our_way"),
+    count(open_moved_our_way).alias("open_moved_runners"),
+    avg(open_moved_our_way).alias("open_moved_our_way"),
   ]
 
 
@@ -228,6 +276,9 @@ def select_scorecard_columns() -> list[Column]:
   has_moves = moved_runners > 0
   moved_runners_or_null = when(has_moves, moved_runners).otherwise(lit(None))
   moved_our_way_z = (col("moved_our_way") - lit(0.5)) / spark_sqrt(lit(0.25) / moved_runners_or_null)
+  open_moved_runners = col("open_moved_runners")
+  open_moved_runners_or_null = when(open_moved_runners > 0, open_moved_runners).otherwise(lit(None))
+  open_moved_our_way_z = (col("open_moved_our_way") - lit(0.5)) / spark_sqrt(lit(0.25) / open_moved_runners_or_null)
 
   return [
     col("view"),
@@ -262,6 +313,9 @@ def select_scorecard_columns() -> list[Column]:
     moved_runners_or_null.alias("moved_runners"),
     col("moved_our_way"),
     moved_our_way_z.alias("moved_our_way_z"),
+    open_moved_runners_or_null.alias("open_moved_runners"),
+    col("open_moved_our_way"),
+    open_moved_our_way_z.alias("open_moved_our_way_z"),
   ]
 
 

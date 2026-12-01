@@ -96,7 +96,7 @@ def load_snapshot():
   models.ModelScorecard.objects.create(view="after_race", period_type="all", period="all", race_group="all", bets=10)
   models.ModelScorecard.objects.create(
     view="site_pick", period_type="all", period="all", race_group="all", bets=4, clv=0.05, clv_shortened=0.75,
-    moved_runners=40, moved_our_way=0.6, moved_our_way_z=1.26,
+    moved_runners=40, moved_our_way=0.6, moved_our_way_z=1.26, open_moved_runners=30, open_moved_our_way=0.5,
   )
   models.ModelCalibration.objects.create(view="after_race", source="model", band=0, band_label="0-5%")
 

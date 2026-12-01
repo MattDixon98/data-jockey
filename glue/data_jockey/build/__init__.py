@@ -113,7 +113,7 @@ def build_all(
       tables["races"],
       blend,
     ))
-    graded = keep(graded_view_rows(tables["model_value"], tables["races"]))
+    graded = keep(graded_view_rows(tables["model_value"], tables["races"], tables["odds_history"]))
     tables["model_scorecard"] = model_scorecard(graded)
     tables["model_calibration"] = model_calibration(graded)
   return tables
