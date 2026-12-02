@@ -307,7 +307,15 @@ TABLES: dict[str, str] = {
           has_run_style       BOOLEAN COMMENT 'A comment on one of its last 3 runs says where it raced early',
           recent_run_style    DOUBLE  COMMENT 'Average early position over its last 3 runs with one: 1 led, 2 prominent, 3 mid-division, 4 rear; 2.5 if none',
           led_share           DOUBLE  COMMENT 'Share of those runs it led from the start; 0.11 if none',
-          other_leaders       DOUBLE  COMMENT 'Sum of led_share over the rest of the field: about how many others will want to lead'
+          other_leaders       DOUBLE  COMMENT 'Sum of led_share over the rest of the field: about how many others will want to lead',
+          has_last_own_run    BOOLEAN COMMENT 'Its last run is one of our own results (trainer, jockey and headgear known)',
+          trainer_changed     BOOLEAN COMMENT 'A different trainer from its last run (a new stable)',
+          jockey_changed      BOOLEAN COMMENT 'A different jockey from its last run',
+          headgear_on         BOOLEAN COMMENT 'Headgear now, none at its last run',
+          headgear_off        BOOLEAN COMMENT 'No headgear now, some at its last run',
+          headgear_changed    BOOLEAN COMMENT 'Headgear different from its last run (incl. on and off)',
+          jockey_upgrade      DOUBLE  COMMENT 'Jockey win rate minus the last run jockey rate as of today; 0 if the same jockey',
+          trainer_upgrade     DOUBLE  COMMENT 'Trainer win rate minus the last run trainer rate as of today; 0 if the same trainer'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,

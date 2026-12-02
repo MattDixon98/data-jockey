@@ -20,7 +20,8 @@ from pyspark.sql.functions import sum as spark_sum
 
 from conftest import CARD_FILES, FIXTURES, MODEL, RACE_FILES, build_tables
 from data_jockey import build, conversions, raw_schemas
-from data_jockey.build.runner_features import KNOWN_RUN_COLUMNS, horse_history, known_runs, own_runs, with_lifetime_counts
+from data_jockey.build.runner_features import KNOWN_RUN_COLUMNS, change_signals, headgear_set, horse_history, known_runs
+from data_jockey.build.runner_features import own_runs, with_lifetime_counts
 from data_jockey.build.model_odds import model_odds
 from data_jockey.build.model_scorecard import graded_view_rows, model_calibration, model_scorecard
 from data_jockey.build.model_value import MAX_MARKET_ODDS_DECIMAL, MIN_EXPECTED_VALUE, MIN_MODEL_PROB, model_value
@@ -386,6 +387,7 @@ NULLABLE_FEATURE_COLUMNS = {
 # Built from earlier races only, so the same for every snapshot of a ride.
 HISTORY_COLUMNS = [
   "horse_runs",
+  "has_last_own_run",
   "has_run_style",
   "recent_run_style",
   "led_share",
@@ -815,6 +817,56 @@ def test_runner_features_other_leaders_leave_out_the_runner(snapshot_tables):
     total = sum(r["led_share"] for r in rows)
     for r in rows:
       assert r["other_leaders"] == pytest.approx(total - r["led_share"])
+
+
+CHANGE_SCHEMA = (
+  "own_runs bigint, trainer_id bigint, last_trainer_id bigint, jockey_id bigint, last_jockey_id bigint, "
+  "headgear string, last_headgear string, jockey_win_rate double, trainer_win_rate double, "
+  "last_jockey_runs bigint, last_jockey_wins bigint, last_trainer_runs bigint, last_trainer_wins bigint"
+)
+
+
+def _changes(spark, **row):
+  base = {
+    "own_runs": 3, "trainer_id": 1, "last_trainer_id": 1, "jockey_id": 5, "last_jockey_id": 5,
+    "headgear": None, "last_headgear": "", "jockey_win_rate": 0.1, "trainer_win_rate": 0.1,
+    "last_jockey_runs": 0, "last_jockey_wins": 0, "last_trainer_runs": 0, "last_trainer_wins": 0,
+  }
+  base.update(row)
+  df = spark.createDataFrame([tuple(base.values())], CHANGE_SCHEMA)
+  signals = change_signals(col("jockey_win_rate"), col("trainer_win_rate"))
+  return df.select(*[signal.alias(name) for name, signal in signals.items()]).collect()[0]
+
+
+def test_change_signals(spark):
+  same = _changes(spark)
+  assert not any([same.trainer_changed, same.jockey_changed, same.headgear_changed])
+  assert same.jockey_upgrade == 0.0 and same.has_last_own_run
+
+  moved = _changes(spark, trainer_id=2, trainer_win_rate=0.2, last_trainer_runs=80, last_trainer_wins=4)
+  assert moved.trainer_changed and not moved.jockey_changed
+  # New stable 20% against the old one's 4 wins in 80, shrunk: (4 + 2) / (80 + 20) = 6%.
+  assert moved.trainer_upgrade == pytest.approx(0.2 - 0.06)
+
+  rebooked = _changes(spark, jockey_id=6, jockey_win_rate=0.15, last_jockey_runs=0, last_jockey_wins=0)
+  assert rebooked.jockey_changed and rebooked.jockey_upgrade == pytest.approx(0.15 - 0.1)
+  # No jockey booked yet (t-3): not a change.
+  assert not _changes(spark, jockey_id=None).jockey_changed
+
+  on = _changes(spark, headgear="t,b")
+  assert on.headgear_on and on.headgear_changed and not on.headgear_off
+  off = _changes(spark, last_headgear="b")
+  assert off.headgear_off and off.headgear_changed and not off.headgear_on
+  # Same items in another order: no change.
+  assert not _changes(spark, headgear="t,b", last_headgear="b,t").headgear_changed
+
+  first_run = _changes(spark, own_runs=None, trainer_id=2, headgear="b", last_trainer_id=None, last_headgear=None)
+  assert not any([first_run.has_last_own_run, first_run.trainer_changed, first_run.headgear_on])
+
+
+def test_headgear_set(spark):
+  df = spark.createDataFrame([("t,b",), (None,), ("v",)], "headgear string")
+  assert [r.s for r in df.select(headgear_set(col("headgear")).alias("s")).collect()] == ["b,t", "", "v"]
 
 
 def test_horse_history_class_and_winning_mark(spark):

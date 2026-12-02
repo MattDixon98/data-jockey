@@ -42,6 +42,11 @@ Run style (conversions.run_style) comes from the in-running comments of the
 last 3 runs, our own and the source's listings alike; the field's pace is
 the other runners' led shares added up.
 
+Changes since the horse's last run of ours (change_signals): a new trainer,
+a new jockey (and how much better its win rate is), headgear on or off. From
+our own results only, which hold trainer, jockey and headgear as of each race
+for every UK/IRE race since Aug 2023.
+
 Recent form of jockeys and trainers: win rates over the last 14 and 30 days,
 shrunk towards their own long-run rate, so a quiet fortnight for a busy jockey
 reads as "below their normal", not as a bad jockey.
@@ -62,7 +67,7 @@ t-3) gets a neutral value plus a flag column saying so.
 
 from pyspark.sql import Column, DataFrame, Window
 from pyspark.sql.functions import array_contains, avg, coalesce, col, count, datediff, exists, last, least, lit, when
-from pyspark.sql.functions import array_max, greatest, row_number, to_date, transform
+from pyspark.sql.functions import array_join, array_max, array_sort, greatest, row_number, split, to_date, transform
 from pyspark.sql.functions import max as spark_max
 from pyspark.sql.functions import sum as spark_sum
 
@@ -138,6 +143,7 @@ def select_target_columns() -> list[Column]:
     conv.weight_lbs(ride.handicap).alias("weight_lbs"),
     ride.draw_number.cast("int").alias("draw"),
     transform(ride.insights, lambda insight: insight.type).alias("insight_types"),
+    conv.headgear_symbols(ride.headgear).alias("headgear"),
     conv.lifetime_stat(stats, "run_count").alias("_file_runs"),
     conv.lifetime_stat(stats, "win_count").alias("_file_wins"),
     array_max(listed_dates).alias("_counted_to"),
@@ -331,7 +337,10 @@ def horse_history(known: DataFrame) -> DataFrame:
 
 
 def ride_history(runners: DataFrame, races: DataFrame) -> DataFrame:
-  """Every ride in a complete UK/IRE race, for jockey and trainer win rates."""
+  """Every ride in a complete UK/IRE race, for jockey and trainer win rates,
+  and each horse's trainer, jockey and headgear at its last run (our own
+  results: the source's listing of earlier runs has none of them). Headgear
+  as sorted symbols, '' for none, so 'none' isn't skipped as NULL."""
   is_uk_ire = col("country_code").isin(conv.UK_IRE_COUNTRY_CODES)
   is_complete = col("result_status") == "complete"
   complete_races = races.where(is_uk_ire & is_complete).select("race_id")
@@ -339,12 +348,69 @@ def ride_history(runners: DataFrame, races: DataFrame) -> DataFrame:
   is_past_runner = (col("snapshot") == "past") & (col("status") == "RUNNER")
   is_win = coalesce((col("finish_position") == 1).cast("int"), lit(0))
   return runners.where(is_past_runner).join(complete_races, "race_id").select(
+    "horse_id",
     "jockey_id",
     "trainer_id",
     "race_date",
     lit(1).alias("run"),
     is_win.alias("is_win"),
+    headgear_set(col("headgear")).alias("headgear_worn"),
   )
+
+
+def headgear_set(headgear: Column) -> Column:
+  """Headgear symbols ('t,b') sorted ('b,t'), '' for none: comparable between runs."""
+  symbols = array_sort(split(coalesce(headgear, lit("")), ","))
+  return array_join(symbols, ",")
+
+
+def change_signals(jockey_win_rate: Column, trainer_win_rate: Column) -> dict[str, Column]:
+  """What changed since the horse's last run in our own results: trainer
+  (a new stable), jockey, headgear (on, off or different), and how much
+  better the new jockey's or trainer's win rate is than the last one's (as of
+  today; 0 when unchanged). All FALSE / 0 without a last run of ours. Headgear
+  is declared late: t-2/t-3 rows may not have it yet."""
+  has_last_run = coalesce(col("own_runs") > 0, lit(False))
+
+  def changed(now: str, before: str) -> Column:
+    is_known = col(now).isNotNull() & col(before).isNotNull()
+    return coalesce(has_last_run & is_known & (col(now) != col(before)), lit(False))
+
+  trainer_changed = changed("trainer_id", "last_trainer_id")
+  jockey_changed = changed("jockey_id", "last_jockey_id")
+  headgear_now = headgear_set(col("headgear"))
+  last_headgear = col("last_headgear")
+  headgear_on = coalesce(has_last_run & (headgear_now != "") & (last_headgear == ""), lit(False))
+  headgear_off = coalesce(has_last_run & (headgear_now == "") & (last_headgear != ""), lit(False))
+  headgear_changed = coalesce(has_last_run & (headgear_now != last_headgear), lit(False))
+
+  def zero_if_null(name: str) -> Column:
+    return coalesce(col(name), lit(0))
+
+  last_jockey_rate = shrunk_win_rate(zero_if_null("last_jockey_wins"), zero_if_null("last_jockey_runs"), JOCKEY_PRIOR_RIDES)
+  last_trainer_rate = shrunk_win_rate(
+    zero_if_null("last_trainer_wins"),
+    zero_if_null("last_trainer_runs"),
+    TRAINER_PRIOR_RUNS,
+  )
+  jockey_upgrade = (
+    when(jockey_changed, jockey_win_rate - last_jockey_rate)
+    .otherwise(lit(0.0))
+  )
+  trainer_upgrade = (
+    when(trainer_changed, trainer_win_rate - last_trainer_rate)
+    .otherwise(lit(0.0))
+  )
+  return {
+    "has_last_own_run": has_last_run,
+    "trainer_changed": trainer_changed,
+    "jockey_changed": jockey_changed,
+    "headgear_on": headgear_on,
+    "headgear_off": headgear_off,
+    "headgear_changed": headgear_changed,
+    "jockey_upgrade": jockey_upgrade,
+    "trainer_upgrade": trainer_upgrade,
+  }
 
 
 def draw_history(runners: DataFrame, races: DataFrame) -> DataFrame:
@@ -653,6 +719,7 @@ def select_runner_feature_columns() -> list[Column]:
     recent_run_style.alias("recent_run_style"),
     led_share.alias("led_share"),
     other_leaders.alias("other_leaders"),
+    *[signal.alias(name) for name, signal in change_signals(jockey_win_rate, trainer_win_rate).items()],
   ]
 
 
@@ -710,6 +777,19 @@ def runner_features(
   horse_runs = horse_history(known_runs(all_race_files, runners, races, courses))
   df = with_lifetime_counts(targets(all_race_files, races), horse_runs)
   rider_runs = ride_history(runners, races)
+  # The horse's last run of ours: who trained and rode it, and its headgear.
+  last_run = as_of(
+    rider_runs,
+    df,
+    ["horse_id"],
+    {
+      "own_runs": spark_sum("run"),
+      "last_trainer_id": last("trainer_id", ignorenulls=True),
+      "last_jockey_id": last("jockey_id", ignorenulls=True),
+      "last_headgear": last("headgear_worn", ignorenulls=True),
+    },
+  )
+  df = df.join(last_run, ["horse_id", "race_date"], "left")
   drawn_runs = draw_history(runners, races)
 
   horse = as_of(
@@ -769,6 +849,11 @@ def runner_features(
     (runs_and_wins(rider_runs, df, ["trainer_id"], "trainer"), ["trainer_id"]),
     (draw_bias(drawn_runs, df), DRAW_KEYS),
   ]
+  # The last run's jockey and trainer: their win rates as of today.
+  for role in ["jockey", "trainer"]:
+    previous = df.select(col(f"last_{role}_id").alias(f"{role}_id"), "race_date")
+    rates = runs_and_wins(rider_runs, previous.where(col(f"{role}_id").isNotNull()), [f"{role}_id"], f"last_{role}")
+    history.append((rates.withColumnRenamed(f"{role}_id", f"last_{role}_id"), [f"last_{role}_id"]))
   for key, prefix in [("jockey_id", "jockey"), ("trainer_id", "trainer")]:
     for days in RECENT_WINDOWS:
       history.append((recent_rides(rider_runs, df, key, prefix, days), [key]))
