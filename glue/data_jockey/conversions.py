@@ -16,7 +16,6 @@ from pyspark.sql.functions import (
   array_join,
   coalesce,
   concat,
-  exists,
   get,
   lit,
   lower,
@@ -25,7 +24,6 @@ from pyspark.sql.functions import (
   sequence,
   size,
   sqrt,
-  to_date,
   transform,
   trim,
   upper,
@@ -444,36 +442,6 @@ def headgear_symbols(headgear: Column) -> Column:
   non_empty_symbols = spark_filter(symbols, lambda symbol: symbol.isNotNull() & (symbol != ""))
   joined = array_join(non_empty_symbols, ",")
   return empty_to_null(joined)
-
-
-# How many runs the source lists in horse.previous_results (its latest ones).
-PREVIOUS_RESULTS_SHOWN = 6
-
-
-def runs_after(previous_results: Column, race_date: Column) -> Column:
-  """The listed runs dated after race_date. A race file lists the horse's
-  latest runs as of the crawl, so a file crawled long after its race (a
-  backfill) lists runs that came later; a next-day crawl lists none."""
-  return spark_filter(previous_results, lambda run: to_date(run.getField("date")) > race_date)
-
-
-def wins_in(runs: Column) -> Column:
-  """How many of a previous_results list's runs were won."""
-  won = spark_filter(
-    runs,
-    lambda run: official_position(run.getField("position"), run.getField("amended_position")) == 1,
-  )
-  return size(won)
-
-
-def lists_every_run_after(previous_results: Column, race_date: Column) -> Column:
-  """Whether the list holds every run after race_date: it reaches back to a
-  run on or before that date, or is shorter than the source's limit (the
-  horse's whole record). False when there is no list."""
-  reaches_back = exists(previous_results, lambda run: to_date(run.getField("date")) <= race_date)
-  is_whole_record = size(previous_results) < PREVIOUS_RESULTS_SHOWN
-  has_list = previous_results.isNotNull()
-  return has_list & (reaches_back | is_whole_record)
 
 
 def lifetime_stat(stats: Column, field: str) -> Column:
