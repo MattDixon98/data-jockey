@@ -19,6 +19,7 @@ from pyspark.sql.functions import sum as spark_sum
 
 from conftest import CARD_FILES, FIXTURES, MODEL, RACE_FILES, build_tables
 from data_jockey import build, conversions, raw_schemas
+from data_jockey.build.runner_features import KNOWN_RUN_COLUMNS, known_runs, own_runs
 from data_jockey.build.model_odds import model_odds
 from data_jockey.build.model_scorecard import graded_view_rows, model_calibration, model_scorecard
 from data_jockey.build.model_value import MAX_MARKET_ODDS_DECIMAL, MIN_EXPECTED_VALUE, MIN_MODEL_PROB, model_value
@@ -583,6 +584,36 @@ def test_runner_features_dropped_entries_keep_their_form(snapshot_tables):
   runs = {r.ride_id: r.horse_runs for r in features.collect()}
   for ride in dropped:
     assert runs[ride["ride_reference"]["id"]] > 0
+
+
+def test_own_runs_match_the_source_listing(tables):
+  """Our own result for a crawled race reads like the source's previous_results
+  entry for it, so history from backfilled races (whose files list later runs)
+  is like-for-like with listed history."""
+  ours = own_runs(tables["runners"], tables["races"], tables["courses"])
+  ours = {(r.horse_id, r.race_id): r.asDict() for r in ours.collect()}
+  assert {race_id for _, race_id in ours} == {UK_RACE}
+
+  listed = tables["horse_form"].where(col("race_id") == UK_RACE).select(KNOWN_RUN_COLUMNS)
+  listed = {(r.horse_id, r.race_id): r.asDict() for r in listed.collect()}
+  assert ours
+  assert set(ours) <= set(listed)
+  for key, run in ours.items():
+    assert run == listed[key], key
+
+
+def test_known_runs_prefer_our_result(spark, tables):
+  races_raw = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
+  # Mark our results, to see which source each known run came from.
+  runners = tables["runners"].withColumn("finish_position", lit(99))
+  known = known_runs(races_raw, runners, tables["races"], tables["courses"])
+
+  assert known.groupBy("horse_id", "race_id").count().where(col("count") > 1).count() == 0
+  uk_race = known.where(col("race_id") == UK_RACE).collect()
+  assert uk_race
+  assert all(run.finish_position == 99 for run in uk_race)
+  # Earlier runs only the source lists are still there.
+  assert known.where(col("race_date") < "2026-11-10").count() > 0
 
 
 def test_amended_result_is_used(snapshot_tables):

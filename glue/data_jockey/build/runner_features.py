@@ -7,10 +7,14 @@ form figures and last_ran_days are not used: in a past file they already
 include the race itself.
 
 Lifetime runs and wins are the source's own career counts (horse_runs only
-knows the runs we've seen, at most about 6 before the crawl began). In a past
-file they already include the race itself, so past rows take it off again (a
-run, and a win if it won): checked 27 Nov against the race-morning file for
-4,382 runners, runs exact for 98.5%, wins exact. Places are left out: the
+knows the runs we've seen, at most about 6 before the crawl began). They are
+as of the crawl: in a past file they already include the race itself, so past
+rows take it off again (a run, and a win if it won): checked 27 Nov against
+the race-morning file for 4,382 runners, runs exact for 98.5%, wins exact. A
+file crawled long after its race (a backfill) also counts every run since,
+which its previous_results list: those come off too, and when the list doesn't
+reach back to the race the counts are NULL (1 Dec: 58% of the Aug-Nov backfill's
+rides had later runs counted, 10% later wins). Places are left out: the
 source counts each-way places, whose terms depend on the field. Without the
 source's counts, our own known runs and wins stand in.
 
@@ -19,9 +23,12 @@ field the odds are shared across). Built from every snapshot's file, like
 odds_snapshots: entries come and go between t-3 and the off, and the field
 features follow them.
 
-Horse history is horse_form rebuilt from every snapshot's file (the
-horse_form table only reads each race's most trusted file), so an entry that
-drops out before t-1 still has its form at t-3. Horses hold separate flat,
+Horse history (known_runs) is our own result for every complete UK/IRE race
+we crawled, plus horse_form rebuilt from every snapshot's file for the rest
+(the horse_form table only reads each race's most trusted file), so an entry
+that drops out before t-1 still has its form at t-3. Our own results matter for
+backfilled races: their files list the horse's latest runs as of the crawl,
+mostly after the race, so earlier runs only come from the races themselves. Horses hold separate flat,
 hurdle and chase ratings, so ratings are only compared within a race type.
 Form is also kept per code (flat vs jumps, `conversions.race_code`): a jumper's
 placings over hurdles say little about its chances on the flat.
@@ -46,7 +53,7 @@ t-3) gets a neutral value plus a flag column saying so.
 
 from pyspark.sql import Column, DataFrame, Window
 from pyspark.sql.functions import array_contains, avg, coalesce, col, count, datediff, exists, last, least, lit, when
-from pyspark.sql.functions import greatest, row_number, transform
+from pyspark.sql.functions import greatest, row_number, size, transform
 from pyspark.sql.functions import max as spark_max
 from pyspark.sql.functions import sum as spark_sum
 
@@ -86,19 +93,29 @@ def select_target_columns() -> list[Column]:
   finish_position = conv.finish_position(ride.ride_status, position)
   distance_yards = conv.distance_yards(col("race_distance"))
 
-  # Career counts before this race: a past file's already include it.
+  # Career counts before this race. The file's counts are as of its crawl:
+  # a past file's include the race itself, and a backfilled file's (crawled
+  # long after the race) every run since, which previous_results lists. Take
+  # both off; when the list doesn't reach back to the race, the later runs
+  # can't all be seen, so the counts are unknown (NULL).
   stats = ride.horse_lifetime_stats
   file_runs = conv.lifetime_stat(stats, "run_count")
   file_wins = conv.lifetime_stat(stats, "win_count")
+  previous_results = ride.horse.previous_results
+  later_runs = conv.runs_after(previous_results, col("race_date"))
+  later_run_count = size(later_runs)
+  later_win_count = conv.wins_in(later_runs)
+  sees_every_later_run = conv.lists_every_run_after(previous_results, col("race_date"))
   is_past = col("snapshot") == "past"
-  won_this_race = coalesce(position == 1, lit(False)).cast("int")
+  this_race = is_past.cast("int")
+  won_this_race = (is_past & coalesce(position == 1, lit(False))).cast("int")
   lifetime_runs = (
-    when(is_past, greatest(file_runs - lit(1), lit(0)))
-    .otherwise(file_runs)
+    when(sees_every_later_run, greatest(file_runs - later_run_count - this_race, lit(0)))
+    .otherwise(lit(None))
   )
   lifetime_wins = (
-    when(is_past, greatest(file_wins - won_this_race, lit(0)))
-    .otherwise(file_wins)
+    when(sees_every_later_run, greatest(file_wins - later_win_count - won_this_race, lit(0)))
+    .otherwise(lit(None))
   )
 
   return [
@@ -156,8 +173,57 @@ def targets(all_race_files: DataFrame, races: DataFrame) -> DataFrame:
 # --- History -----------------------------------------------------------------
 
 
-def horse_history(all_race_files: DataFrame) -> DataFrame:
-  """Each known run of each horse, from every snapshot's previous_results, with a form score: 0 = won, 1 = last or didn't finish, scaled by field size in between."""
+KNOWN_RUN_COLUMNS = [
+  "horse_id",
+  "race_id",
+  "race_date",
+  "run_type",
+  "course_shortcode",
+  "distance_yards",
+  "going_shortcode",
+  "official_rating",
+  "runner_count",
+  "finish_position",
+  "non_finisher_reason",
+]
+
+
+def own_runs(runners: DataFrame, races: DataFrame, courses: DataFrame) -> DataFrame:
+  """Each run in a complete UK/IRE race we crawled, from its result: the
+  history a backfilled race needs, as its file's previous_results are the
+  horse's latest runs as of the crawl, mostly after the race."""
+  is_uk_ire = col("country_code").isin(conv.UK_IRE_COUNTRY_CODES)
+  is_complete = col("result_status") == "complete"
+  race_info = races.where(is_uk_ire & is_complete).select(
+    "race_id",
+    "course_id",
+    col("race_type").alias("run_type"),
+    "distance_yards",
+    "going_shortcode",
+  )
+  course_codes = courses.select("course_id", col("shortcode").alias("course_shortcode"))
+
+  is_past_runner = (col("snapshot") == "past") & (col("status") == "RUNNER")
+  df = runners.where(is_past_runner).join(race_info, "race_id").join(course_codes, "course_id", "left")
+  field = Window.partitionBy("race_id")
+  df = df.withColumn("runner_count", count(lit(1)).over(field))
+  return df.select(KNOWN_RUN_COLUMNS)
+
+
+def known_runs(all_race_files: DataFrame, runners: DataFrame, races: DataFrame, courses: DataFrame) -> DataFrame:
+  """Every run we know of for each horse, once: our own result when we crawled
+  the race, else the source's previous_results entry from any snapshot's file."""
+  form = horse_form(with_snapshot(all_race_files)).where(col("race_date").isNotNull())
+  listed = form.select(KNOWN_RUN_COLUMNS).withColumn("_source_rank", lit(2))
+  ours = own_runs(runners, races, courses).withColumn("_source_rank", lit(1))
+
+  preferred = Window.partitionBy("horse_id", "race_id").orderBy("_source_rank")
+  df = ours.unionByName(listed).withColumn("_pick", row_number().over(preferred))
+  return df.where(col("_pick") == 1).drop("_pick", "_source_rank")
+
+
+def horse_history(known: DataFrame) -> DataFrame:
+  """Each known run of each horse (known_runs), with a form score: 0 = won, 1 = last or didn't finish, scaled by field size in between."""
   position = col("finish_position")
   runner_count = col("runner_count")
   did_not_finish = position.isNull() & col("non_finisher_reason").isNotNull()
@@ -171,8 +237,7 @@ def horse_history(all_race_files: DataFrame) -> DataFrame:
   is_win = coalesce((position == 1).cast("int"), lit(0))
   is_place = coalesce((position <= 3).cast("int"), lit(0))
 
-  form = horse_form(with_snapshot(all_race_files))
-  df = form.where(col("race_date").isNotNull()).select(
+  df = known.select(
     "horse_id",
     "race_date",
     col("race_date").alias("run_date"),
@@ -475,10 +540,15 @@ def select_runner_feature_columns() -> list[Column]:
   ]
 
 
-def runner_features(all_race_files: DataFrame, races: DataFrame, runners: DataFrame) -> DataFrame:
-  """Takes every raw race file (all snapshots) plus the built races and runners tables."""
+def runner_features(
+  all_race_files: DataFrame,
+  races: DataFrame,
+  runners: DataFrame,
+  courses: DataFrame,
+) -> DataFrame:
+  """Takes every raw race file (all snapshots) plus the built races, runners and courses tables."""
   df = targets(all_race_files, races)
-  horse_runs = horse_history(all_race_files)
+  horse_runs = horse_history(known_runs(all_race_files, runners, races, courses))
   rider_runs = ride_history(runners, races)
   drawn_runs = draw_history(runners, races)
 

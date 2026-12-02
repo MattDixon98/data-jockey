@@ -93,7 +93,8 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
 1. **Crawl** ([crawlers/src/crawl-day.ts](crawlers/src/crawl-day.ts)): for one date, fetch the
    racecard from the Sporting Life JSON API, then each race (500 ms delay between requests).
    EventBridge runs the Lambda daily at 06:00–06:20 Europe/London with offsets -1..+3.
-   Lambda event: `{"offset": n}` or `{"date": "YYYY-MM-DD"}` (backfill).
+   Lambda event: `{"offset": n}` or `{"date": "YYYY-MM-DD"}` (backfill). **Files crawled long after the race hold
+   some data as of the crawl** (`previous_results` = latest 6 runs, `horse_lifetime_stats` = current counts).
 2. **Raw S3 layout** (`generateS3FileName` in [s3-storage.ts](crawlers/src/utilities/s3-storage.ts)):
    `{past|today|future}/{racecards|races}/date=YYYY-MM-DD/{name}[-t-N].json`.
    Phase is derived from the date relative to today (UK time). Future files get a
@@ -189,8 +190,8 @@ Tables and their keys: courses(course_id), meetings(meeting_id), races(race_id),
 runners(ride_id), horses(horse_id), jockeys(jockey_id), trainers(trainer_id),
 prizes(race_id, position), horse_form(horse_id, race_id), odds_snapshots(ride_id, snapshot),
 odds_history(ride_id, seq), runner_features(ride_id, snapshot), model_odds(ride_id, snapshot), model_value(ride_id, snapshot),
-model_scorecard(view, period_type, period, race_group), model_calibration(view, source, band). `horse_form` comes from each runner's `previous_results` and is the
-main form source (reaches back before the crawl began). `odds_snapshots` is the only table built
+model_scorecard(view, period_type, period, race_group), model_calibration(view, source, band). `horse_form` comes from each runner's `previous_results` (reaches back before the crawl began);
+runner_features' horse history (`known_runs`) prefers our own result for each crawled UK/IRE race, then that. `odds_snapshots` is the only table built
 from **every** race file (one row per priced crawl: t-N/today forecast prices, past = SP);
 `odds_history` is past's `betting.historical_odds`, the on-course prices, seq 1 = opening show.
 The key map is `TABLE_KEYS` in tables.py (used by the tests and run_local).
