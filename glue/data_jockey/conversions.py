@@ -23,6 +23,7 @@ from pyspark.sql.functions import (
   regexp_replace,
   sequence,
   size,
+  split,
   sqrt,
   transform,
   trim,
@@ -61,6 +62,48 @@ TROUBLE_PATTERN = (
   r"|stumbled|slowly away|slowly into stride|dwelt|missed (the )?break"
   r")\b"
 )
+# Run style: where a horse raced early, from the opening clauses of its
+# in-running comment ('Tracked leaders, ridden 2f out...'). Leading words that
+# say how, not where ('Raced keenly', 'Dwelt', 'Took keen hold') come off
+# first. "Led" only counts as a style from the start ('Led', 'Soon led', 'Led
+# until 3rd', 'Made all'), not a move later on ('Led 2f out', 'Led 6th'). On the
+# 2 Dec snapshot (400k comments): 96.8% placed; led 11%, prominent 32%,
+# mid-division 27%, rear 27%.
+RUN_STYLE_CLAUSES = 3
+RUN_STYLE_MODIFIER = (
+  r"^((raced|ran|went) (keenly|wide|freely|lazily|awkwardly)|keen(ly)?|took (a )?(fierce |strong )?keen hold"
+  r"|dwelt|slowly (away|into stride)|steadied start|(soon )?raced|ran)( and)?\s+"
+)
+LATER_IN_RACE = r"\b(\d+f|\d+(st|nd|rd|th)|out|final|furlong|home|straight|run-in|approaching|before|over|inside|last)\b"
+RUN_STYLE_PATTERNS = [
+  (
+    1,  # led
+    r"^(soon |always |quickly )?(led|made (virtually |nearly )?all|made most|disputed( the)? lead|disputed"
+    r"|set (the |a )?(steady |strong |fair |good |modest )?pace|broke well to lead|clear leader|with leader)\b"
+    r"(?!.*" + LATER_IN_RACE + r")"
+    r"|^led (until|to|till|for|after 1f|early)\b|^(made (virtually |nearly )?all|made most|broke well to lead)",
+  ),
+  (
+    2,  # prominent
+    r"^(always |soon )?(tracked (the )?leaders?|tracking (the )?leaders?|chased (the )?leaders?"
+    r"|chasing (the )?leaders?|prominent|close up|handy|pressed (the )?leaders?|in touch with (the )?leaders"
+    r"|with (the )?leaders|tracked|chased|front rank|up with the pace|on the pace|close to the pace"
+    r"|(in )?(a )?(close )?(2nd|second|3rd|third|4th|fourth))\b",
+  ),
+  (
+    3,  # mid-division
+    r"^(always |soon |held up |never (better|closer) than )?(in )?(front |rear of |rear |towards rear of )?"
+    r"(mid-division|mid division|midfield|in touch|behind leaders|settled behind leaders)\b"
+    r"|^held up (in|towards) (mid-division|midfield|touch)|^(held up )?(in )?touch\b"
+    r"|^settled (in|behind) (mid|midfield|the leaders|leaders)",
+  ),
+  (
+    4,  # held up / rear
+    r"^(always |soon |held up |settled |dropped in |waited with )?(in |towards |at )?(the )?(rear|behind|last|back)\b"
+    r"|^held up\b|^waited with\b|^off the pace|^always (behind|in rear|towards rear)|^outpaced (early|in rear)"
+    r"|^detached|^in rear",
+  ),
+]
 # A beaten distance in lengths: '1 ¾', '20', '½'.
 LENGTHS_PATTERN = r"^\s*(\d+)?\s*([¼½¾])?\s*$"
 LENGTH_FRACTIONS = {"¼": 0.25, "½": 0.5, "¾": 0.75}
@@ -294,6 +337,26 @@ def had_trouble(ride_description: Column) -> Column:
     when(has_comment, ride_description.rlike(TROUBLE_PATTERN))
     .otherwise(lit(None))
   )
+
+
+def _clause_style(clause: Column) -> Column:
+  text = regexp_replace(trim(clause), r"\.$", "")
+  for _ in range(2):
+    text = regexp_replace(text, RUN_STYLE_MODIFIER, "")
+  style = when(text.rlike(RUN_STYLE_PATTERNS[0][1]), lit(RUN_STYLE_PATTERNS[0][0]))
+  for score, pattern in RUN_STYLE_PATTERNS[1:]:
+    style = style.when(text.rlike(pattern), lit(score))
+  return style.otherwise(lit(None))
+
+
+def run_style(ride_description: Column) -> Column:
+  """Where a horse raced early (RUN_STYLE_PATTERNS): 1 led, 2 prominent, 3
+  mid-division, 4 held up / rear, from the first of its comment's opening
+  clauses that says. 'Raced keenly, tracked leaders, led 2f out' -> 2. No
+  comment, or none of those clauses says -> NULL."""
+  clauses = split(lower(ride_description), "[,;]")
+  styles = [_clause_style(get(clauses, i)) for i in range(RUN_STYLE_CLAUSES)]
+  return coalesce(*styles)
 
 
 def time_seconds(time: Column) -> Column:

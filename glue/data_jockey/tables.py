@@ -303,7 +303,11 @@ TABLES: dict[str, str] = {
           has_speed_figure    BOOLEAN COMMENT 'A known run in this code (flat/jumps) has a speed figure',
           best_speed_figure   DOUBLE  COMMENT 'Best speed figure of its last 3 runs in this code; NULL if none',
           speed_diff          DOUBLE  COMMENT 'best_speed_figure minus the field average of those with one (lb); 0 if none',
-          last_speed_diff     DOUBLE  COMMENT 'Its last speed figure in this code minus the field average of those (lb); 0 if none'
+          last_speed_diff     DOUBLE  COMMENT 'Its last speed figure in this code minus the field average of those (lb); 0 if none',
+          has_run_style       BOOLEAN COMMENT 'A comment on one of its last 3 runs says where it raced early',
+          recent_run_style    DOUBLE  COMMENT 'Average early position over its last 3 runs with one: 1 led, 2 prominent, 3 mid-division, 4 rear; 2.5 if none',
+          led_share           DOUBLE  COMMENT 'Share of those runs it led from the start; 0.11 if none',
+          other_leaders       DOUBLE  COMMENT 'Sum of led_share over the rest of the field: about how many others will want to lead'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
