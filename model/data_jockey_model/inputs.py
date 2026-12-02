@@ -15,8 +15,9 @@ improvements" 4): form per code, jockey/trainer 14/30-day form, the source's
 insights flags (first-time headgear, hot jockey/trainer, wind surgery...) and
 draw bias. Their runner_features columns stay, to retry with more history.
 Also tried 1 Dec: trouble in running (last_trouble, x last_form, recent_trouble_runs);
-class_drop (-0.0068 ± 0.0040, just short: retry with the backfill); winning_mark_gap
-(worse).
+winning_mark_gap (worse). Retried 2 Dec on three years (12-week test): class_drop
+went in (-0.0080 ± 0.0020); still noise: trouble, last-run beaten lengths, jockey and
+trainer 14/30-day form (jockey 30d -0.0007 ± 0.0004), draw bias, form per code.
 """
 
 from __future__ import annotations
@@ -66,6 +67,11 @@ INPUTS: dict[str, str] = {
   # (margin left in); the flag marks horses with no priced run (neutral value).
   "log_recent_sp_prob": "ln(recent_sp_prob)",
   "no_sp_history": flag("NOT has_sp_history"),
+  # Class
+  # This race's class minus its last run's (class 1 = top): > 0 = down in class.
+  # The flag marks races or last runs with no class (most of Ireland): 0 then.
+  "class_drop": "class_drop",
+  "no_class_change": flag("NOT has_class_change"),
   # Record
   "horse_win_rate": "horse_win_rate",
   "log_horse_runs": log_plus_one("horse_runs"),
