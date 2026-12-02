@@ -285,8 +285,14 @@ reports:
   the market doesn't, with a z-score; and for the flags, how often they shortened and their average move. Prices
   are compared as margin-free probabilities, so a change in the overall margin isn't counted as a move. This
   settles much faster than profit: every runner counts, not only winners, and a move says nothing about luck in
-  the race itself. The forecast is a printed prediction, not a price anyone could bet at, so it measures whether
-  we're ahead of the market, not what a bet would have made.
+  the race itself. The forecast, though, is a printed tipster's prediction, not a price anyone could bet at, and a
+  much weaker guide than SP: beating it mostly means being nearer SP than the forecast was. The real test starts
+  from the **on-course opening show** (`odds_history` seq 1, a betting market minutes before the off; a runner
+  with no show counts at its SP): of the runners we disagree with the show about, the share that moved our way by
+  SP. The site leads with that one. First numbers (575 races, 13-30 Nov): 54.3% our way from the forecast (z
+  +6.5), but only 46.7% from the opening show (z −4.9). Where we disagree with the on-course market, the late
+  money backs the market: so far our disagreements with it are mostly our errors (part may be structural, if we
+  rate outsiders higher and outsiders drift).
 
 ## 7. Where it stands (27 Nov 2026)
 
