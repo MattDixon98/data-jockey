@@ -101,6 +101,7 @@ PREVIOUS_RESULT = _struct(
   going=S,
   going_shortcode=S,
   odds=S,
+  ride_description=S,
 )
 
 HORSE = _struct(
@@ -120,6 +121,7 @@ RIDE = _struct(
   draw_number=L,
   finish_position=L,
   amended_position=L,
+  finish_distance=S,
   ride_status=S,
   casualty=CASUALTY,
   handicap=S,
@@ -137,6 +139,7 @@ RIDE = _struct(
     _struct(ride_id=L, run_count=S, win_count=S, place_count=S)
   ),
   insights=ArrayType(_struct(type=S)),
+  ride_description=S,
   horse=HORSE,
 )
 

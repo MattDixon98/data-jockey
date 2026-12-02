@@ -37,6 +37,7 @@ def select_horse_form_columns() -> list[Column]:
     col("result.bha").alias("official_rating"),
     conv.empty_to_null(col("result.odds")).alias("odds"),
     conv.odds_decimal(col("result.odds")).alias("odds_decimal"),
+    conv.empty_to_null(col("result.ride_description")).alias("ride_description"),
   ]
 
 

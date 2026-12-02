@@ -78,6 +78,13 @@ RECENT_WINDOWS = [14, 30]
 DRAW_PRIOR_RACES = 20
 # Form score for a horse with no form: halfway between winning (0) and last (1).
 NEUTRAL_FORM = 0.5
+# Beaten distances: capped here (lengths behind the winner); with no known
+# distance, this neutral value plus has_beaten_lengths = false.
+MAX_BEATEN_LENGTHS = 30.0
+NEUTRAL_BEATEN_LENGTHS = 8.0
+# The SP probability at its last runs; with none known, this (about 9/1) plus
+# has_sp_history = false.
+NEUTRAL_SP_PROB = 0.1
 RECENT_RUNS = 3
 
 
@@ -149,6 +156,7 @@ def targets(all_race_files: DataFrame, races: DataFrame) -> DataFrame:
     "has_handicap",
     "course_id",
     "surface",
+    "race_class",
     col("going_shortcode").alias("card_going_shortcode"),
   )
   df = df.join(race_info, "race_id")
@@ -173,6 +181,10 @@ KNOWN_RUN_COLUMNS = [
   "runner_count",
   "finish_position",
   "non_finisher_reason",
+  "beaten_lengths",
+  "ride_description",
+  "odds_decimal",
+  "race_class",
 ]
 
 
@@ -188,6 +200,7 @@ def own_runs(runners: DataFrame, races: DataFrame, courses: DataFrame) -> DataFr
     col("race_type").alias("run_type"),
     "distance_yards",
     "going_shortcode",
+    "race_class",
   )
   course_codes = courses.select("course_id", col("shortcode").alias("course_shortcode"))
 
@@ -195,6 +208,15 @@ def own_runs(runners: DataFrame, races: DataFrame, courses: DataFrame) -> DataFr
   df = runners.where(is_past_runner).join(race_info, "race_id").join(course_codes, "course_id", "left")
   field = Window.partitionBy("race_id")
   df = df.withColumn("runner_count", count(lit(1)).over(field))
+  # A non-finisher counts as the most beaten, as it counts as last in the form
+  # score. Only for our own results: the source's listing has no distances, so
+  # there it would leave a horse's bad runs as its only ones.
+  did_not_finish = col("finish_position").isNull() & col("non_finisher_reason").isNotNull()
+  beaten_lengths = (
+    when(did_not_finish, lit(MAX_BEATEN_LENGTHS))
+    .otherwise(col("beaten_lengths"))
+  )
+  df = df.withColumn("beaten_lengths", beaten_lengths)
   return df.select(KNOWN_RUN_COLUMNS)
 
 
@@ -202,6 +224,8 @@ def known_runs(all_race_files: DataFrame, runners: DataFrame, races: DataFrame, 
   """Every run we know of for each horse, once: our own result when we crawled
   the race, else the source's previous_results entry from any snapshot's file."""
   form = horse_form(with_snapshot(all_race_files)).where(col("race_date").isNotNull())
+  # The source's listing has no beaten distances.
+  form = form.withColumn("beaten_lengths", lit(None).cast("double"))
   listed = form.select(KNOWN_RUN_COLUMNS).withColumn("_source_rank", lit(2))
   ours = own_runs(runners, races, courses).withColumn("_source_rank", lit(1))
 
@@ -224,6 +248,25 @@ def horse_history(known: DataFrame) -> DataFrame:
   )
   is_win = coalesce((position == 1).cast("int"), lit(0))
   is_place = coalesce((position <= 3).cast("int"), lit(0))
+  # Lengths behind the winner, capped: past the cap it was well beaten either
+  # way. (least() skips NULLs, so a run without a distance needs its own case.)
+  has_lengths = col("beaten_lengths").isNotNull()
+  beaten = (
+    when(has_lengths, least(col("beaten_lengths"), lit(MAX_BEATEN_LENGTHS)))
+    .otherwise(lit(None))
+  )
+  # The rating it won off (wins only): its "winning mark".
+  win_rating = (
+    when(is_win == 1, col("official_rating"))
+    .otherwise(lit(None))
+  )
+  # The market's chance for it at that run: 1 / SP (margin left in; no other
+  # runners' prices for listed runs to take it out with).
+  has_sp = col("odds_decimal") > 1
+  sp_prob = (
+    when(has_sp, lit(1.0) / col("odds_decimal"))
+    .otherwise(lit(None))
+  )
 
   df = known.select(
     "horse_id",
@@ -239,6 +282,11 @@ def horse_history(known: DataFrame) -> DataFrame:
     is_win.alias("is_win"),
     is_place.alias("is_place"),
     form_score.alias("form_score"),
+    beaten.alias("beaten"),
+    conv.had_trouble(col("ride_description")).cast("int").alias("trouble"),
+    sp_prob.alias("sp_prob"),
+    col("race_class").alias("run_class"),
+    win_rating.alias("win_rating"),
   )
 
   recent_runs = (
@@ -254,6 +302,9 @@ def horse_history(known: DataFrame) -> DataFrame:
   return (
     df.withColumn("recent_form", avg("form_score").over(recent_runs))
     .withColumn("code_recent_form", avg("form_score").over(recent_code_runs))
+    .withColumn("recent_beaten", avg("beaten").over(recent_runs))
+    .withColumn("recent_trouble", spark_sum("trouble").over(recent_runs))
+    .withColumn("recent_sp_prob", avg("sp_prob").over(recent_runs))
   )
 
 
@@ -414,6 +465,25 @@ def select_runner_feature_columns() -> list[Column]:
   is_debut = horse_runs == 0
   days_since_run = coalesce(datediff(col("race_date"), col("last_run_date")), lit(0))
   last_form = coalesce(col("last_form"), lit(NEUTRAL_FORM))
+  has_beaten_lengths = col("last_beaten").isNotNull()
+  last_beaten_lengths = coalesce(col("last_beaten"), lit(NEUTRAL_BEATEN_LENGTHS))
+  recent_beaten_lengths = coalesce(col("recent_beaten"), lit(NEUTRAL_BEATEN_LENGTHS))
+  # No comment (or no known run): no trouble reported.
+  last_trouble = coalesce(col("last_trouble") == 1, lit(False))
+  recent_trouble_runs = coalesce(col("recent_trouble"), lit(0)).cast("int")
+  has_sp_history = col("last_sp_prob").isNotNull()
+  last_sp_prob = coalesce(col("last_sp_prob"), lit(NEUTRAL_SP_PROB))
+  recent_sp_prob = coalesce(col("recent_sp_prob"), lit(NEUTRAL_SP_PROB))
+  # Class 1 is the top: this race's class minus its last run's, so > 0 = down
+  # in class (easier company). Unclassified races (most of Ireland) have none.
+  class_change = col("race_class") - col("last_class")
+  has_class_change = class_change.isNotNull()
+  class_drop = coalesce(class_change, lit(0)).cast("int")
+  # The rating it last won off in this race type, minus its rating now: > 0 =
+  # rated below a mark it has won off. Ratings are per race type (as rating_change).
+  mark_gap = col("last_win_type_rating") - col("official_rating")
+  has_winning_mark = mark_gap.isNotNull()
+  winning_mark_gap = coalesce(mark_gap, lit(0)).cast("int")
   recent_form = coalesce(col("recent_form"), lit(NEUTRAL_FORM))
   code_last_form = coalesce(col("code_last_form"), lit(NEUTRAL_FORM))
   code_recent_form = coalesce(col("code_recent_form"), lit(NEUTRAL_FORM))
@@ -525,6 +595,18 @@ def select_runner_feature_columns() -> list[Column]:
     lifetime_runs.alias("lifetime_runs"),
     lifetime_wins.alias("lifetime_wins"),
     lifetime_win_rate.alias("lifetime_win_rate"),
+    has_beaten_lengths.alias("has_beaten_lengths"),
+    last_beaten_lengths.alias("last_beaten_lengths"),
+    recent_beaten_lengths.alias("recent_beaten_lengths"),
+    last_trouble.alias("last_trouble"),
+    recent_trouble_runs.alias("recent_trouble_runs"),
+    has_sp_history.alias("has_sp_history"),
+    last_sp_prob.alias("last_sp_prob"),
+    recent_sp_prob.alias("recent_sp_prob"),
+    has_class_change.alias("has_class_change"),
+    class_drop.alias("class_drop"),
+    has_winning_mark.alias("has_winning_mark"),
+    winning_mark_gap.alias("winning_mark_gap"),
   ]
 
 
@@ -595,6 +677,13 @@ def runner_features(
       "last_run_date": spark_max("run_date"),
       "last_form": last("form_score", ignorenulls=True),
       "recent_form": last("recent_form", ignorenulls=True),
+      "last_beaten": last("beaten", ignorenulls=True),
+      "recent_beaten": last("recent_beaten", ignorenulls=True),
+      "last_trouble": last("trouble", ignorenulls=True),
+      "recent_trouble": last("recent_trouble", ignorenulls=True),
+      "last_sp_prob": last("sp_prob", ignorenulls=True),
+      "last_class": last("run_class", ignorenulls=True),
+      "recent_sp_prob": last("recent_sp_prob", ignorenulls=True),
       "last_code": last("race_code", ignorenulls=True),
     },
   )
@@ -616,6 +705,7 @@ def runner_features(
       "type_runs": spark_sum("run"),
       "type_wins": spark_sum("is_win"),
       "last_type_rating": last("run_rating", ignorenulls=True),
+      "last_win_type_rating": last("win_rating", ignorenulls=True),
     },
   )
   history = [

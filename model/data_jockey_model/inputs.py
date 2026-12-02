@@ -14,6 +14,9 @@ Tried and left out (27 Nov, scripts/train_local.py comparisons, TODO "Model
 improvements" 4): form per code, jockey/trainer 14/30-day form, the source's
 insights flags (first-time headgear, hot jockey/trainer, wind surgery...) and
 draw bias. Their runner_features columns stay, to retry with more history.
+Also tried 1 Dec: trouble in running (last_trouble, x last_form, recent_trouble_runs);
+class_drop (-0.0068 ± 0.0040, just short: retry with the backfill); winning_mark_gap
+(worse).
 """
 
 from __future__ import annotations
@@ -55,6 +58,14 @@ INPUTS: dict[str, str] = {
   "log_days_since_run_sq": f"{log_plus_one('days_since_run')} * {log_plus_one('days_since_run')}",
   # Last run in the other code (flat vs jumps): its form says less about this race.
   "switched_code": flag("switched_code"),
+  # Lengths behind the winner over the last 3 runs (capped at 30), from our own
+  # crawled results only; the flag marks horses with none (neutral value).
+  "log_recent_beaten": log_plus_one("recent_beaten_lengths"),
+  "no_beaten_lengths": flag("NOT has_beaten_lengths"),
+  # The market's opinion at its recent runs: ln(1/SP), averaged over the last 3
+  # (margin left in); the flag marks horses with no priced run (neutral value).
+  "log_recent_sp_prob": "ln(recent_sp_prob)",
+  "no_sp_history": flag("NOT has_sp_history"),
   # Record
   "horse_win_rate": "horse_win_rate",
   "log_horse_runs": log_plus_one("horse_runs"),

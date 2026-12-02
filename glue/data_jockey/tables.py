@@ -111,7 +111,10 @@ TABLES: dict[str, str] = {
           lifetime_wins           INT,
           lifetime_places         INT,
           insights                ARRAY<STRING>  COMMENT 'e.g. HOT_JOCKEY, FIRST_TIME_HOOD',
-          snapshot                STRING  COMMENT 'Crawl the row is from: past, today, t-1, t-2 or t-3'
+          snapshot                STRING  COMMENT 'Crawl the row is from: past, today, t-1, t-2 or t-3',
+          finish_distance         STRING  COMMENT 'Raw distance to the finisher in front, e.g. nk, 1 ¾; NULL for the winner',
+          beaten_lengths          DOUBLE  COMMENT 'Lengths behind the first past the post (sum of the gaps above, line order); NULL if a gap is missing',
+          ride_description        STRING  COMMENT 'In-running comment, e.g. Slowly away, hampered 2f out, kept on'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
@@ -171,7 +174,8 @@ TABLES: dict[str, str] = {
           weight_lbs          INT,
           official_rating     INT     COMMENT 'BHA rating at the time (source field bha)',
           odds                STRING,
-          odds_decimal        DOUBLE
+          odds_decimal        DOUBLE,
+          ride_description    STRING  COMMENT 'In-running comment'
       ) USING iceberg
       PARTITIONED BY (years(race_date))
   """,
@@ -280,7 +284,19 @@ TABLES: dict[str, str] = {
           has_lifetime_stats  BOOLEAN COMMENT 'The source sent career counts for this ride',
           lifetime_runs       INT     COMMENT 'Career runs before the race (source counts; past rows minus the race); horse_runs if none',
           lifetime_wins       INT,
-          lifetime_win_rate   DOUBLE  COMMENT 'Shrunk towards 10% (3 runs of prior)'
+          lifetime_win_rate   DOUBLE  COMMENT 'Shrunk towards 10% (3 runs of prior)',
+          has_beaten_lengths  BOOLEAN COMMENT 'A known run has a beaten distance (our own crawled results only)',
+          last_beaten_lengths DOUBLE  COMMENT 'Lengths behind the winner on the last run with one, capped at 30 (non-finisher = 30); 8 if none',
+          recent_beaten_lengths DOUBLE COMMENT 'Average of that over the last 3 runs (those with one); 8 if none',
+          last_trouble        BOOLEAN COMMENT 'The comment on its last run with one reports bad luck (hampered, short of room, slowly away...)',
+          recent_trouble_runs INT     COMMENT 'How many of its last 3 runs had trouble in running',
+          has_sp_history      BOOLEAN COMMENT 'A known run has an SP',
+          last_sp_prob        DOUBLE  COMMENT '1 / SP at its last run with one (margin left in); 0.1 if none',
+          recent_sp_prob      DOUBLE  COMMENT 'Average of that over its last 3 runs; 0.1 if none',
+          has_class_change    BOOLEAN COMMENT 'Both this race and its last classified run have a class',
+          class_drop          INT     COMMENT 'This race class minus its last run class (class 1 = top): > 0 = down in class; 0 if unknown',
+          has_winning_mark    BOOLEAN COMMENT 'It has won in this race type with a rating, and is rated now',
+          winning_mark_gap    INT     COMMENT 'Rating at its last win in this race type minus its rating now (lb): > 0 = below a winning mark; 0 if unknown'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,

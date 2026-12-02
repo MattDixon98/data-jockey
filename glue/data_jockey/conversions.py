@@ -51,6 +51,30 @@ ODDS_LADDER = [
 ]
 DISTANCE_PATTERN = r"^\s*(\d+[mfy]\s*)+$"
 TIME_PATTERN = r"^\s*(?:(\d+)m\s*)?(\d+(?:\.\d+)?)s\s*$"
+# Bad luck in an in-running comment (ride_description): interference or a
+# poor start, which can hide a horse's real ability. Not the horse's own
+# faults (jumping mistakes, pulling hard) or phrases that are often harmless
+# (switched, eased, wide).
+TROUBLE_PATTERN = (
+  r"(?i)\b("
+  r"hampered|short of room|(no|not) clear run|denied (a )?clear run|bumped|impeded|squeezed|checked"
+  r"|stumbled|slowly away|slowly into stride|dwelt|missed (the )?break"
+  r")\b"
+)
+# A beaten distance in lengths: '1 ¾', '20', '½'.
+LENGTHS_PATTERN = r"^\s*(\d+)?\s*([¼½¾])?\s*$"
+LENGTH_FRACTIONS = {"¼": 0.25, "½": 0.5, "¾": 0.75}
+# The source's short distances, in lengths (the usual conversions).
+LENGTH_WORDS = {
+  "dh": 0.0,  # dead heat
+  "nse": 0.05,  # nose
+  "sh": 0.1,  # short head
+  "shd": 0.1,
+  "hd": 0.2,  # head
+  "snk": 0.25,  # short neck
+  "nk": 0.3,  # neck
+  "dist": 30.0,  # distance: too far to measure
+}
 WEIGHT_PATTERN = r"^\s*(\d+)-(\d+)\s*$"
 PRIZE_PATTERN = r"^\s*([\d,]+(?:\.\d+)?)(?:\s+([A-Za-z]{3}))?\s*$"
 
@@ -232,6 +256,42 @@ def distance_yards(distance: Column) -> Column:
 
   return (
     when(is_distance, total_yards)
+    .otherwise(lit(None))
+  )
+
+
+def lengths(distance: Column) -> Column:
+  """A beaten distance to lengths: '1 ¾' -> 1.75, '20' -> 20.0, '½' -> 0.5,
+  'nk' -> 0.3. The winner's (no distance), and anything unrecognised -> NULL."""
+  word = lower(trim(distance))
+  word_lengths = when(word.isNull(), lit(None))
+  for name, value in LENGTH_WORDS.items():
+    word_lengths = word_lengths.when(word == lit(name), lit(value))
+  word_lengths = word_lengths.otherwise(lit(None))
+
+  whole = _extract_regex(distance, LENGTHS_PATTERN, 1).cast("double")
+  fraction_symbol = _extract_regex(distance, LENGTHS_PATTERN, 2)
+  fraction = when(fraction_symbol.isNull(), lit(0.0))
+  for symbol, value in LENGTH_FRACTIONS.items():
+    fraction = fraction.when(fraction_symbol == lit(symbol), lit(value))
+  fraction = fraction.otherwise(lit(None))
+  has_number = whole.isNotNull() | fraction_symbol.isNotNull()
+  number_lengths = coalesce(whole, lit(0.0)) + fraction
+
+  return (
+    when(word_lengths.isNotNull(), word_lengths)
+    .when(has_number, number_lengths)
+    .otherwise(lit(None))
+  )
+
+
+def had_trouble(ride_description: Column) -> Column:
+  """Whether an in-running comment reports bad luck (TROUBLE_PATTERN):
+  'Slowly away, hampered 2f out, kept on' -> True. No comment -> NULL."""
+  has_comment = empty_to_null(ride_description).isNotNull()
+
+  return (
+    when(has_comment, ride_description.rlike(TROUBLE_PATTERN))
     .otherwise(lit(None))
   )
 
