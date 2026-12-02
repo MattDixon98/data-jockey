@@ -36,6 +36,7 @@ from data_jockey.build.prizes import prizes
 from data_jockey.build.races import races
 from data_jockey.build.runner_features import runner_features
 from data_jockey.build.runners import runners
+from data_jockey.build.speed_figures import with_speed_figures, with_standard_times
 from data_jockey.build.trainers import trainers
 
 __all__ = ["as_of", "build_all", "cache", "checkpoint", "conform", "latest"]
@@ -86,11 +87,13 @@ def build_all(
   all_race_files = races_raw.cache()
   racecards = racecard_files(racecards).cache()
   races_raw = race_files(races_raw).cache()
+  # Speed figures: standard times on races, each runner's figure from them.
+  race_table = keep(with_standard_times(races(racecards, races_raw, all_race_files)))
   tables = {
     "courses": courses(racecards),
     "meetings": meetings(racecards),
-    "races": keep(races(racecards, races_raw, all_race_files)),
-    "runners": keep(runners(races_raw)),
+    "races": race_table,
+    "runners": keep(with_speed_figures(runners(races_raw), race_table)),
     "horses": horses(races_raw),
     "jockeys": jockeys(races_raw),
     "trainers": trainers(races_raw),

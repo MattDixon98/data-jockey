@@ -155,7 +155,8 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
 - [build/](glue/data_jockey/build/): the transform step, pure DataFrame transformations, **no I/O**.
   One module per table (`races.py`, `runners.py`…, each with `select_<table>_columns()` and the
   table function); shared helpers (`latest`, `conform`, snapshot picking, `from_past`, flattening
-  via `meetings_flat`/`card_races`/`rides`) live in `utilities.py`. A new table = a new module plus
+  via `meetings_flat`/`card_races`/`rides`) live in `utilities.py`; `speed_figures.py` adds columns to two tables
+  (races' standard times + going allowance, runners' `speed_figure`; earlier-month standards). A new table = a new module plus
   an entry in `build_all()` in `__init__.py`. `build_all()` first keeps only each race's most trusted file
   (`race_files()`; **past > today > t-1 > t-2 > t-3**, `conversions.snapshot_rank`) and each date's
   most trusted racecard, so entries dropped between snapshots don't linger. `build_all(keep=build.checkpoint)`

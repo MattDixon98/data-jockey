@@ -381,10 +381,13 @@ NULLABLE_FEATURE_COLUMNS = {
   "official_rating",
   "weight_lbs",
   "finish_position",
+  "best_speed_figure",
 }
 # Built from earlier races only, so the same for every snapshot of a ride.
 HISTORY_COLUMNS = [
   "horse_runs",
+  "has_speed_figure",
+  "best_speed_figure",
   "has_beaten_lengths",
   "last_beaten_lengths",
   "recent_beaten_lengths",
@@ -723,17 +726,17 @@ KNOWN_RUN_SCHEMA = (
   "horse_id bigint, race_id bigint, race_date date, run_type string, course_shortcode string, "
   "distance_yards int, going_shortcode string, official_rating int, runner_count int, finish_position int, "
   "non_finisher_reason string, beaten_lengths double, ride_description string, odds_decimal double, "
-  "race_class int"
+  "race_class int, speed_figure double"
 )
 
 
 def _history(spark, runs):
-  """horse_history for one horse's runs: (race_id, date, beaten lengths, comment[, SP decimal[, class]])."""
-  padded = [tuple(run) + (None,) * (6 - len(run)) for run in runs]
+  """horse_history for one horse's runs: (race_id, date, beaten lengths, comment[, SP decimal[, class[, speed]]])."""
+  padded = [tuple(run) + (None,) * (7 - len(run)) for run in runs]
   rows = [
     (7, race_id, datetime.date.fromisoformat(day), "FLAT", "LIN", 1760, "GD", 70, 10, 3, None, lengths, comment,
-     sp, race_class)
-    for race_id, day, lengths, comment, sp, race_class in padded
+     sp, race_class, speed)
+    for race_id, day, lengths, comment, sp, race_class, speed in padded
   ]
   return horse_history(spark.createDataFrame(rows, KNOWN_RUN_SCHEMA)).orderBy("race_date").collect()
 
@@ -776,6 +779,16 @@ def test_horse_history_sp(spark):
   assert history[3].sp_prob == pytest.approx(0.5)
   # The last 3 runs, of those with a price: (1/11 + 1/2) / 2.
   assert history[-1].recent_sp_prob == pytest.approx((1 / 11 + 0.5) / 2)
+
+
+def test_horse_history_best_recent_speed_figure(spark):
+  history = _history(spark, [
+    (1, "2026-01-01", None, None, None, None, 120.0),
+    (2, "2026-02-01", None, None, None, None, 90.0),
+    (3, "2026-03-01", None, None, None, None, None),
+    (4, "2026-04-01", None, None, None, None, 100.0),
+  ])
+  assert [r.code_best_speed for r in history] == [120.0, 120.0, 120.0, 100.0]
 
 
 def test_horse_history_class_and_winning_mark(spark):

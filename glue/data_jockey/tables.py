@@ -80,7 +80,9 @@ TABLES: dict[str, str] = {
           betting_forecast        STRING  COMMENT 'Race-morning forecast line, from the latest pre-race crawl; NULL if never crawled before the race',
           verdict                 STRING  COMMENT 'Racecard verdict, HTML stripped',
           snapshot                STRING  COMMENT 'Crawl the row is from: past, today, t-1, t-2 or t-3',
-          race_type               STRING  COMMENT 'FLAT, HURDLE, CHASE or N_H_FLAT, from the race name; NULL outside UK/IRE'
+          race_type               STRING  COMMENT 'FLAT, HURDLE, CHASE or N_H_FLAT, from the race name; NULL outside UK/IRE',
+          standard_time_seconds   DOUBLE  COMMENT 'Median winning time over this course, surface, race type and distance in earlier months; NULL with under 10 races',
+          going_allowance         DOUBLE  COMMENT 'Seconds per furlong the meeting ran slower than standard (< 0 = faster), median of its races; NULL with under 3 or a time 20%+ off standard'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
@@ -114,7 +116,8 @@ TABLES: dict[str, str] = {
           snapshot                STRING  COMMENT 'Crawl the row is from: past, today, t-1, t-2 or t-3',
           finish_distance         STRING  COMMENT 'Raw distance to the finisher in front, e.g. nk, 1 ¾; NULL for the winner',
           beaten_lengths          DOUBLE  COMMENT 'Lengths behind the first past the post (sum of the gaps above, line order); NULL if a gap is missing',
-          ride_description        STRING  COMMENT 'In-running comment, e.g. Slowly away, hampered 2f out, kept on'
+          ride_description        STRING  COMMENT 'In-running comment, e.g. Slowly away, hampered 2f out, kept on',
+          speed_figure            DOUBLE  COMMENT 'Weight carried minus lb slower than standard (after the going allowance) minus lb beaten; higher = better, flat and jumps on different scales'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
@@ -296,7 +299,11 @@ TABLES: dict[str, str] = {
           has_class_change    BOOLEAN COMMENT 'Both this race and its last classified run have a class',
           class_drop          INT     COMMENT 'This race class minus its last run class (class 1 = top): > 0 = down in class; 0 if unknown',
           has_winning_mark    BOOLEAN COMMENT 'It has won in this race type with a rating, and is rated now',
-          winning_mark_gap    INT     COMMENT 'Rating at its last win in this race type minus its rating now (lb): > 0 = below a winning mark; 0 if unknown'
+          winning_mark_gap    INT     COMMENT 'Rating at its last win in this race type minus its rating now (lb): > 0 = below a winning mark; 0 if unknown',
+          has_speed_figure    BOOLEAN COMMENT 'A known run in this code (flat/jumps) has a speed figure',
+          best_speed_figure   DOUBLE  COMMENT 'Best speed figure of its last 3 runs in this code; NULL if none',
+          speed_diff          DOUBLE  COMMENT 'best_speed_figure minus the field average of those with one (lb); 0 if none',
+          last_speed_diff     DOUBLE  COMMENT 'Its last speed figure in this code minus the field average of those (lb); 0 if none'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,

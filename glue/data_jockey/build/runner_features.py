@@ -35,6 +35,9 @@ hurdle and chase ratings, so ratings are only compared within a race type.
 Form is also kept per code (flat vs jumps, `conversions.race_code`): a jumper's
 placings over hurdles say little about its chances on the flat.
 
+Speed figures (speed_figures.py) come from our own results only (the
+source's listings have no times), per code, compared within the field.
+
 Recent form of jockeys and trainers: win rates over the last 14 and 30 days,
 shrunk towards their own long-run rate, so a quiet fortnight for a busy jockey
 reads as "below their normal", not as a bad jockey.
@@ -185,6 +188,7 @@ KNOWN_RUN_COLUMNS = [
   "ride_description",
   "odds_decimal",
   "race_class",
+  "speed_figure",
 ]
 
 
@@ -224,8 +228,9 @@ def known_runs(all_race_files: DataFrame, runners: DataFrame, races: DataFrame, 
   """Every run we know of for each horse, once: our own result when we crawled
   the race, else the source's previous_results entry from any snapshot's file."""
   form = horse_form(with_snapshot(all_race_files)).where(col("race_date").isNotNull())
-  # The source's listing has no beaten distances.
+  # The source's listing has no beaten distances or times.
   form = form.withColumn("beaten_lengths", lit(None).cast("double"))
+  form = form.withColumn("speed_figure", lit(None).cast("double"))
   listed = form.select(KNOWN_RUN_COLUMNS).withColumn("_source_rank", lit(2))
   ours = own_runs(runners, races, courses).withColumn("_source_rank", lit(1))
 
@@ -287,6 +292,7 @@ def horse_history(known: DataFrame) -> DataFrame:
     sp_prob.alias("sp_prob"),
     col("race_class").alias("run_class"),
     win_rating.alias("win_rating"),
+    "speed_figure",
   )
 
   recent_runs = (
@@ -302,6 +308,7 @@ def horse_history(known: DataFrame) -> DataFrame:
   return (
     df.withColumn("recent_form", avg("form_score").over(recent_runs))
     .withColumn("code_recent_form", avg("form_score").over(recent_code_runs))
+    .withColumn("code_best_speed", spark_max("speed_figure").over(recent_code_runs))
     .withColumn("recent_beaten", avg("beaten").over(recent_runs))
     .withColumn("recent_trouble", spark_sum("trouble").over(recent_runs))
     .withColumn("recent_sp_prob", avg("sp_prob").over(recent_runs))
@@ -487,6 +494,14 @@ def select_runner_feature_columns() -> list[Column]:
   recent_form = coalesce(col("recent_form"), lit(NEUTRAL_FORM))
   code_last_form = coalesce(col("code_last_form"), lit(NEUTRAL_FORM))
   code_recent_form = coalesce(col("code_recent_form"), lit(NEUTRAL_FORM))
+  # Speed figures (speed_figures.py) in this race's code, as pounds above the
+  # field's average of the runners with one: flat and jumps figures are on
+  # different scales, and the field is what the odds are shared across.
+  has_speed_figure = col("code_best_speed").isNotNull()
+  field_best_speed = avg("code_best_speed").over(field)
+  field_last_speed = avg("code_last_speed").over(field)
+  speed_diff = coalesce(col("code_best_speed") - field_best_speed, lit(0.0))
+  last_speed_diff = coalesce(col("code_last_speed") - field_last_speed, lit(0.0))
   # Last run in the other code (flat vs jumps); FALSE on debut.
   switched_code = coalesce(col("last_code") != col("race_code"), lit(False))
 
@@ -607,6 +622,10 @@ def select_runner_feature_columns() -> list[Column]:
     class_drop.alias("class_drop"),
     has_winning_mark.alias("has_winning_mark"),
     winning_mark_gap.alias("winning_mark_gap"),
+    has_speed_figure.alias("has_speed_figure"),
+    col("code_best_speed").alias("best_speed_figure"),
+    speed_diff.alias("speed_diff"),
+    last_speed_diff.alias("last_speed_diff"),
   ]
 
 
@@ -695,6 +714,8 @@ def runner_features(
       "code_runs": spark_sum("run"),
       "code_last_form": last("form_score", ignorenulls=True),
       "code_recent_form": last("code_recent_form", ignorenulls=True),
+      "code_last_speed": last("speed_figure", ignorenulls=True),
+      "code_best_speed": last("code_best_speed", ignorenulls=True),
     },
   )
   race_type = as_of(
