@@ -37,7 +37,7 @@ race data (collected daily) → clean tables → runner features ──► train
 
 ## 1. Features
 
-Each runner is described by 35 **features** (the model's inputs, `data_jockey_model/inputs.py`), built from
+Each runner is described by 36 **features** (the model's inputs, `data_jockey_model/inputs.py`), built from
 the `runner_features` table:
 
 | Group | Feature | What it is |
@@ -75,6 +75,9 @@ the `runner_features` table:
 | | `is_debut_x_jumps` | `is_debut` in jumps races only |
 | | `rating_diff_x_handicap` | `rating_diff` in handicaps only |
 | | `rating_diff_x_rated_share` | `rating_diff` × the share of the field that is rated |
+| | `sp_x_beaten` | `log_recent_sp_prob` × ln(1 + recent beaten lengths): a well-backed horse beaten far is forgiven more than an outsider |
+| | `sp_x_handicap` | `log_recent_sp_prob` in handicaps only: the weights already price in ability |
+| | `trainer_x_handicap` | `trainer_win_rate` in handicaps only, for the same reason |
 
 The form score of a run is the share of the field it beat, reversed: 0 for the winner, 1 for last (or a
 non-finisher), and in between by position and field size. Days and run counts go through ln(1 + x), because

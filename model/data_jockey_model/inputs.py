@@ -98,4 +98,11 @@ INPUTS: dict[str, str] = {
   # rating_diff is against the rated runners' average: with few of them rated
   # it swings, so it counts more the more of the field is rated.
   "rating_diff_x_rated_share": f"rating_diff * {RATED_SHARE}",
+  # A horse the market fancied that was still beaten far is forgiven more than
+  # an outsider beaten as far (an off day, not its level).
+  "sp_x_beaten": f"ln(recent_sp_prob) * {log_plus_one('recent_beaten_lengths')}",
+  # In a handicap the weights already price in ability, so the market's past
+  # opinion and the trainer's strike rate count for less.
+  "sp_x_handicap": f"ln(recent_sp_prob) * {HANDICAP}",
+  "trainer_x_handicap": f"trainer_win_rate * {HANDICAP}",
 }
