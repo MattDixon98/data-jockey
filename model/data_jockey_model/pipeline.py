@@ -3,7 +3,7 @@
 1. Clean the rows (one winner, 2+ runners) and drop the warm-up weeks, when
    jockey and trainer rates had almost no history behind them.
 2. Split by date: train, then validate (the next two weeks), then test (the
-   last four weeks). Never shuffled: the model is always judged on races after
+   last twelve weeks). Never shuffled: the model is always judged on races after
    the ones it learnt from, as it will be when it prices tomorrow's races.
 3. Pick the penalty: fit on train with each L2 value, keep the one with the
    lowest log-loss on validate.
@@ -36,8 +36,11 @@ from data_jockey_model.fit import Races, Standardiser, fit_weights, win_probabil
 
 WARMUP_DAYS = 21
 VALIDATE_DAYS = 14
-# Four weeks: ~800 races, so a difference between two models is measurable.
-TEST_DAYS = 28
+# Twelve weeks: ~3,000 races. With three years of history the test races, not
+# the training races, limit how small a difference can be measured: four weeks
+# (~900 races) left class_drop at 1.7 standard errors, twelve showed it at 4.0
+# with half the error (2 Dec). The published weights are refitted on every race.
+TEST_DAYS = 84
 # Wide enough that the chosen value lands inside the range, not at an end.
 L2_GRID = [0.001, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0]
 

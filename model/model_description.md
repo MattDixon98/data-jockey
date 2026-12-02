@@ -37,7 +37,7 @@ race data (collected daily) → clean tables → runner features ──► train
 
 ## 1. Features
 
-Each runner is described by 33 **features** (the model's inputs, `data_jockey_model/inputs.py`), built from
+Each runner is described by 35 **features** (the model's inputs, `data_jockey_model/inputs.py`), built from
 the `runner_features` table:
 
 | Group | Feature | What it is |
@@ -57,6 +57,8 @@ the `runner_features` table:
 | | `no_beaten_lengths` | 1 if none of its known runs has a beaten distance (only races we've collected have them) |
 | | `log_recent_sp_prob` | ln(1 / SP), averaged over its last 3 runs: how highly the market rated it recently |
 | | `no_sp_history` | 1 if none of its known runs has an SP |
+| Class | `class_drop` | This race's class minus its last run's (class 1 is the top, so above 0 = down in class) |
+| | `no_class_change` | 1 if this race or its last run has no class (most Irish races); `class_drop` is 0 then |
 | Record | `horse_win_rate` | Its win rate over the runs we've seen, shrunk (prior of 3 runs) |
 | | `log_horse_runs` | ln(1 + runs we've seen) |
 | | `lifetime_win_rate` | Its career win rate from the source's own counts, shrunk the same way |
@@ -113,7 +115,7 @@ average from an imputed one.
 **Why this model.** This is a *conditional logit*: logistic regression adapted to a one-winner-per-group
 outcome, and the standard model in racing research. Treating each runner as an independent binary
 classification gives probabilities that don't sum to 100% per race (a field might total 130%) and need
-rescaling afterwards. It also has few parameters (33 weights), suiting a short history, and each weight
+rescaling afterwards. It also has few parameters (35 weights), suiting a short history, and each weight
 is directly interpretable, e.g. "+0.045 to the score per pound of rating advantage".
 
 **Interaction terms.** A feature that's constant within a race (the ground, the race type) shifts every
@@ -166,7 +168,7 @@ split:
 | The first 3 weeks of data | Nothing (see below) |
 | Everything in between (train; ~6 weeks on 27 Nov, growing) | Fitting the weights |
 | The 2 weeks after that (validation) | Tuning the penalty strength |
-| The latest 4 weeks (test) | Measuring performance on races it never trained on |
+| The latest 12 weeks (test) | Measuring performance on races it never trained on |
 
 **Why split by time, not at random.** In use, the model always predicts forward from what it has seen. A
 random split would let it train on later races and be tested on earlier ones, which flatters it.

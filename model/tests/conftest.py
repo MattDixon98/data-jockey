@@ -24,7 +24,7 @@ def make_races(true_weights, race_count=3000, field=8, seed=1) -> Races:
   return Races(inputs, starts, np.array(winner_rows))
 
 
-def make_rows(inputs: dict, true_weights, aliases: dict, days=100, races_per_day=30, seed=2) -> pd.DataFrame:
+def make_rows(inputs: dict, true_weights, aliases: dict, days=180, races_per_day=20, seed=2) -> pd.DataFrame:
   """Rows shaped like the Athena training query, one column per alias, with
   winners drawn from the true weights and a noisy SP."""
   races = make_races(true_weights, race_count=days * races_per_day, seed=seed)
