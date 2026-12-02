@@ -457,6 +457,33 @@ def test_had_trouble(spark, raw, expected):
   assert convert(spark, c.had_trouble, raw) == expected
 
 
+@pytest.mark.parametrize(
+  "raw, expected",
+  [
+    ("Made all, ridden over 2f out, kept on strongly", 1),
+    ("Led, headed over 2f out, soon weakened", 1),
+    ("Soon led, ridden 2f out, headed final 200 yards", 1),
+    ("Led until 3rd, led 5th, headed next", 1),
+    ("Tracked leaders, 3rd halfway, weakened", 2),
+    ("Wore hood to post, prominent, ridden over 2f out", 2),  # a non-position clause first
+    ("Raced keenly tracking leaders on inside, faded", 2),  # modifier stripped
+    ("Soon raced in close second, led 2f out", 2),
+    ("Midfield, led 6th, weakened before 2 out", 3),  # led later: a move, not the style
+    ("Rear of mid-division, mistake 4th", 3),
+    ("Never better than midfield", 3),
+    ("Held up in rear, headway over 1f out, kept on", 4),
+    ("Dwelt and towards rear, never a factor", 4),
+    ("Always behind, tailed off", 4),
+    ("Slowly into stride, ridden 2f out, led 1f out", None),  # "led 1f out" is a move
+    ("Refused to race", None),
+    ("", None),
+    (None, None),
+  ],
+)
+def test_run_style(spark, raw, expected):
+  assert convert(spark, c.run_style, raw) == expected
+
+
 @pytest.mark.parametrize("raw, expected", [("Good", "Good"), ("", None), ("   ", None), (None, None)])
 def test_empty_to_null(spark, raw, expected):
   assert convert(spark, c.empty_to_null, raw) == expected

@@ -38,6 +38,10 @@ placings over hurdles say little about its chances on the flat.
 Speed figures (speed_figures.py) come from our own results only (the
 source's listings have no times), per code, compared within the field.
 
+Run style (conversions.run_style) comes from the in-running comments of the
+last 3 runs, our own and the source's listings alike; the field's pace is
+the other runners' led shares added up.
+
 Recent form of jockeys and trainers: win rates over the last 14 and 30 days,
 shrunk towards their own long-run rate, so a quiet fortnight for a busy jockey
 reads as "below their normal", not as a bad jockey.
@@ -88,6 +92,10 @@ NEUTRAL_BEATEN_LENGTHS = 8.0
 # The SP probability at its last runs; with none known, this (about 9/1) plus
 # has_sp_history = false.
 NEUTRAL_SP_PROB = 0.1
+# Run style (conversions.run_style: 1 led ... 4 rear): with no known style,
+# the middle of the scale, and about the share of runs that are led.
+NEUTRAL_RUN_STYLE = 2.5
+NEUTRAL_LED_SHARE = 0.11
 RECENT_RUNS = 3
 
 
@@ -267,6 +275,9 @@ def horse_history(known: DataFrame) -> DataFrame:
   )
   # The market's chance for it at that run: 1 / SP (margin left in; no other
   # runners' prices for listed runs to take it out with).
+  run_style = conv.run_style(col("ride_description"))
+  # NULL when the comment doesn't say, so it doesn't count either way.
+  led = (run_style == 1).cast("int")
   has_sp = col("odds_decimal") > 1
   sp_prob = (
     when(has_sp, lit(1.0) / col("odds_decimal"))
@@ -289,6 +300,8 @@ def horse_history(known: DataFrame) -> DataFrame:
     form_score.alias("form_score"),
     beaten.alias("beaten"),
     conv.had_trouble(col("ride_description")).cast("int").alias("trouble"),
+    run_style.alias("run_style"),
+    led.alias("led"),
     sp_prob.alias("sp_prob"),
     col("race_class").alias("run_class"),
     win_rating.alias("win_rating"),
@@ -312,6 +325,8 @@ def horse_history(known: DataFrame) -> DataFrame:
     .withColumn("recent_beaten", avg("beaten").over(recent_runs))
     .withColumn("recent_trouble", spark_sum("trouble").over(recent_runs))
     .withColumn("recent_sp_prob", avg("sp_prob").over(recent_runs))
+    .withColumn("recent_run_style", avg("run_style").over(recent_runs))
+    .withColumn("recent_led", avg("led").over(recent_runs))
   )
 
 
@@ -502,6 +517,14 @@ def select_runner_feature_columns() -> list[Column]:
   field_last_speed = avg("code_last_speed").over(field)
   speed_diff = coalesce(col("code_best_speed") - field_best_speed, lit(0.0))
   last_speed_diff = coalesce(col("code_last_speed") - field_last_speed, lit(0.0))
+  # Run style: where it usually races (1 led ... 4 rear, last 3 runs with a
+  # style), the share of those it led, and the pace from the rest of the field:
+  # the sum of the other runners' led shares, about how many of them will want
+  # to lead. A lone leader can dictate; several burn each other out.
+  has_run_style = col("recent_run_style").isNotNull()
+  recent_run_style = coalesce(col("recent_run_style"), lit(NEUTRAL_RUN_STYLE))
+  led_share = coalesce(col("recent_led"), lit(NEUTRAL_LED_SHARE))
+  other_leaders = spark_sum(led_share).over(field) - led_share
   # Last run in the other code (flat vs jumps); FALSE on debut.
   switched_code = coalesce(col("last_code") != col("race_code"), lit(False))
 
@@ -626,6 +649,10 @@ def select_runner_feature_columns() -> list[Column]:
     col("code_best_speed").alias("best_speed_figure"),
     speed_diff.alias("speed_diff"),
     last_speed_diff.alias("last_speed_diff"),
+    has_run_style.alias("has_run_style"),
+    recent_run_style.alias("recent_run_style"),
+    led_share.alias("led_share"),
+    other_leaders.alias("other_leaders"),
   ]
 
 
@@ -704,6 +731,8 @@ def runner_features(
       "last_class": last("run_class", ignorenulls=True),
       "recent_sp_prob": last("recent_sp_prob", ignorenulls=True),
       "last_code": last("race_code", ignorenulls=True),
+      "recent_run_style": last("recent_run_style", ignorenulls=True),
+      "recent_led": last("recent_led", ignorenulls=True),
     },
   )
   race_code = as_of(

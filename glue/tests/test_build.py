@@ -386,6 +386,9 @@ NULLABLE_FEATURE_COLUMNS = {
 # Built from earlier races only, so the same for every snapshot of a ride.
 HISTORY_COLUMNS = [
   "horse_runs",
+  "has_run_style",
+  "recent_run_style",
+  "led_share",
   "has_speed_figure",
   "best_speed_figure",
   "has_beaten_lengths",
@@ -789,6 +792,29 @@ def test_horse_history_best_recent_speed_figure(spark):
     (4, "2026-04-01", None, None, None, None, 100.0),
   ])
   assert [r.code_best_speed for r in history] == [120.0, 120.0, 120.0, 100.0]
+
+
+def test_horse_history_run_style(spark):
+  history = _history(spark, [
+    (1, "2026-01-01", None, "Made all, kept on strongly"),
+    (2, "2026-02-01", None, "Held up in rear, never a factor"),
+    (3, "2026-03-01", None, "Refused to race"),  # says nothing: doesn't count
+    (4, "2026-04-01", None, "Led, headed 2f out, weakened"),
+  ])
+  assert [r.run_style for r in history] == [1, 4, None, 1]
+  # The last 3 runs, of those with a style: (4 + 1) / 2, led 1 of 2.
+  assert history[-1].recent_run_style == pytest.approx(2.5)
+  assert history[-1].recent_led == pytest.approx(0.5)
+  assert history[0].recent_led == pytest.approx(1.0)
+
+
+def test_runner_features_other_leaders_leave_out_the_runner(snapshot_tables):
+  features = snapshot_tables["runner_features"]
+  for race in features.select("race_id", "snapshot").distinct().collect():
+    rows = _rows(features.where(col("snapshot") == race.snapshot), race_id=race.race_id)
+    total = sum(r["led_share"] for r in rows)
+    for r in rows:
+      assert r["other_leaders"] == pytest.approx(total - r["led_share"])
 
 
 def test_horse_history_class_and_winning_mark(spark):
