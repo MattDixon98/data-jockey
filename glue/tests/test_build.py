@@ -626,8 +626,8 @@ def test_own_runs_match_the_source_listing(tables):
   ours = {(r.horse_id, r.race_id): r.asDict() for r in ours.collect()}
   assert {race_id for _, race_id in ours} == {UK_RACE}
 
-  # The listing has no beaten distances: everything else should agree.
-  shared = [name for name in KNOWN_RUN_COLUMNS if name != "beaten_lengths"]
+  # The listing has no beaten distances or times: everything else should agree.
+  shared = [name for name in KNOWN_RUN_COLUMNS if name not in ("beaten_lengths", "speed_figure")]
   listed = tables["horse_form"].where(col("race_id") == UK_RACE).select(shared)
   listed = {(r.horse_id, r.race_id): r.asDict() for r in listed.collect()}
   assert ours
@@ -860,14 +860,17 @@ def test_no_models_means_no_model_odds(spark):
 
 
 def test_build_all_keeps_every_table_others_are_built_from(spark):
-  # A spy instead of a real checkpoint, so nothing runs.
+  # A spy instead of a real checkpoint, so nothing runs. Like a checkpoint it
+  # cuts the plan (an empty table with the same columns): uncut, every table
+  # carries the whole chain and analysing it ran the 2 GB driver out of memory.
   cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, CARD_FILES)
   races = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
   kept = []
 
   def keep(df):
-    kept.append(df)
-    return df
+    cut = spark.createDataFrame([], df.schema)
+    kept.append(cut)
+    return cut
 
   built = build.build_all(cards, races, [MODEL], keep=keep)
   for name in ["races", "runners", "odds_snapshots", "runner_features", "model_odds", "model_value"]:
