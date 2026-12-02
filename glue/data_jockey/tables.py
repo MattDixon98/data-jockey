@@ -77,7 +77,7 @@ TABLES: dict[str, str] = {
           winning_time            STRING  COMMENT 'Raw, e.g. 1m 45.20s',
           winning_time_seconds    DOUBLE,
           book_percentage         DOUBLE  COMMENT 'On-course overround',
-          betting_forecast        STRING,
+          betting_forecast        STRING  COMMENT 'Race-morning forecast line, from the latest pre-race crawl; NULL if never crawled before the race',
           verdict                 STRING  COMMENT 'Racecard verdict, HTML stripped',
           snapshot                STRING  COMMENT 'Crawl the row is from: past, today, t-1, t-2 or t-3',
           race_type               STRING  COMMENT 'FLAT, HURDLE, CHASE or N_H_FLAT, from the race name; NULL outside UK/IRE'
