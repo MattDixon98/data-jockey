@@ -4,7 +4,6 @@ import { useDailyScorecard, useScorecard } from "../api";
 import { Status } from "../components";
 import { percent, signedPercent } from "../format";
 import { RoiChart, lastYear, roiByDay } from "../roi";
-import type { ScorecardRow } from "../types";
 
 export default function Scorecard() {
   const query = useScorecard();
@@ -61,73 +60,8 @@ export default function Scorecard() {
           <p>No results yet.</p>
         )}
       </Status>
-      <MarketMoves rows={query.data ?? []} />
       <TopPickRoi />
     </>
-  );
-}
-
-/** What a share of runners moving our way says, from its z-score (about 2 = unlikely to be luck). */
-function verdict(z: number | null): string {
-  if (z === null) {
-    return "";
-  }
-  if (z >= 2) {
-    return "More than chance: the late money tends to come round to our view.";
-  }
-  if (z <= -2) {
-    return "Less than chance: the late money tends to back the market, so where we disagree with it we are more often wrong than right.";
-  }
-  return "Too close to 50% to say either way yet.";
-}
-
-/** Closing line value: did prices move our way by the starting price? The on-course opening show is the
- * real test; the printed race-morning forecast is a weaker market, so beating it is not an edge. */
-function MarketMoves({ rows }: { rows: ScorecardRow[] }) {
-  const row = rows.find(
-    (r) => r.period_type === "all" && r.view === "site_pick" && r.race_group === "all",
-  );
-  if (!row?.moved_runners || row.moved_our_way === null) {
-    return null;
-  }
-  // clv is an average log move; as a change in the chance the market gives: e^clv - 1.
-  const chanceChange = (logMove: number | null) => (logMove === null ? null : Math.exp(logMove) - 1);
-  const z = (value: number | null) => (value === null ? "" : `; z = ${value.toFixed(1)}`);
-  const hasOpen = !!row.open_moved_runners && row.open_moved_our_way !== null;
-
-  return (
-    <section className="panel">
-      <h2>Did the market come our way?</h2>
-      <p>
-        If our odds know something the market doesn't, prices should drift towards them before the off. Where
-        we disagree with the market, we check which way the price moved by the starting price: 50% our way
-        would mean we add nothing, and a z-score beyond about 2 either way is unlikely to be luck.
-      </p>
-      {hasOpen && (
-        <p>
-          <strong>From the on-course opening show</strong>, a real betting market minutes before the off,{" "}
-          {percent(row.open_moved_our_way)} of the runners we disagreed with moved our way (
-          {row.open_moved_runners} runners{z(row.open_moved_our_way_z)}). {verdict(row.open_moved_our_way_z)}
-        </p>
-      )}
-      <p>
-        From the printed race-morning forecast, {percent(row.moved_our_way)} moved our way ({row.moved_runners}{" "}
-        runners{z(row.moved_our_way_z)}).{" "}
-        {hasOpen
-          ? "This is the weaker test: the forecast is a tipster's prediction, not a price anyone could bet at, and it is a much poorer guide than the on-course market. Beating it mostly means being nearer the starting price than the forecast was, not an edge over the market."
-          : "The forecast is a tipster's prediction, not a price anyone could bet at, so beating it is not yet an edge over the market."}
-      </p>
-      {row.bets > 0 && row.clv !== null && (
-        <p>
-          Against the same forecast, our undervalued picks shortened {percent(row.clv_shortened)} of the time,
-          and the market's chance for them changed by {signedPercent(chanceChange(row.clv))} on average (95%
-          range {signedPercent(chanceChange(row.clv_low))} to {signedPercent(chanceChange(row.clv_high))}).
-        </p>
-      )}
-      <p className="muted">
-        This settles much faster than profit, because every runner counts, not only winners.
-      </p>
-    </section>
   );
 }
 

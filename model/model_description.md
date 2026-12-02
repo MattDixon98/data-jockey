@@ -289,7 +289,7 @@ reports:
   much weaker guide than SP: beating it mostly means being nearer SP than the forecast was. The real test starts
   from the **on-course opening show** (`odds_history` seq 1, a betting market minutes before the off; a runner
   with no show counts at its SP): of the runners we disagree with the show about, the share that moved our way by
-  SP. The site leads with that one. First numbers (575 races, 13-30 Nov): 54.3% our way from the forecast (z
+  SP. These are in `model_scorecard` and the API, not on the site's pages. First numbers (575 races, 13-30 Nov): 54.3% our way from the forecast (z
   +6.5), but only 46.7% from the opening show (z −4.9). Where we disagree with the on-course market, the late
   money backs the market: so far our disagreements with it are mostly our errors (part may be structural, if we
   rate outsiders higher and outsiders drift).
