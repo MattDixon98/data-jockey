@@ -17,7 +17,9 @@ draw bias. Their runner_features columns stay, to retry with more history.
 Also tried 1 Dec: trouble in running (last_trouble, x last_form, recent_trouble_runs);
 winning_mark_gap (worse). Retried 2 Dec on three years (12-week test): class_drop
 went in (-0.0080 ± 0.0020); still noise: trouble, last-run beaten lengths, jockey and
-trainer 14/30-day form (jockey 30d -0.0007 ± 0.0004), draw bias, form per code.
+trainer 14/30-day form (jockey 30d -0.0007 ± 0.0004), draw bias, form per code; and
+input x jumps for nine more inputs (all together -0.0009 ± 0.0009): flat and jumps
+need no more than the three interactions below.
 """
 
 from __future__ import annotations
