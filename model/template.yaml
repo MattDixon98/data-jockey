@@ -55,8 +55,10 @@ Resources:
       Name: data-jockey-train-model
       Description: Fits the win-odds weights from runner_features; promotes them if they beat the current model
       Role: !GetAtt TrainJobRole.Arn
-      # Python shell: a single small machine, no Spark. The fit takes seconds.
-      MaxCapacity: 0.0625
+      # Python shell: a single machine, no Spark. 1 DPU = 16 GB: three years of
+      # races peaked at 690 MB locally (1 Dec), too close to 0.0625's 1 GB. Runs
+      # take ~1-2 min, so it costs pennies.
+      MaxCapacity: 1
       Timeout: 30
       MaxRetries: 0
       Command:
