@@ -272,6 +272,24 @@ def test_upcoming_race_uses_latest_snapshot_only(snapshot_tables):
   assert all(r["finish_position"] is None for r in runners)
 
 
+def test_betting_forecast_is_the_race_morning_line(tables, snapshot_tables):
+  # Once run, the source swaps the forecast for the SPs: a settled race keeps today's line.
+  (settled,) = _rows(snapshot_tables["races"], race_id=SETTLED_RACE)
+  today = _snapshot_json(SETTLED_RACE, "today")["betting_forecast"]
+  past = _snapshot_json(SETTLED_RACE, "past")["betting_forecast"]
+  assert today != past
+  assert settled["snapshot"] == "past"
+  assert settled["betting_forecast"] == today
+
+  # t-2 and t-3 say "No Forecast Available.": t-1's line.
+  (upcoming,) = _rows(snapshot_tables["races"], race_id=UPCOMING_RACE)
+  assert upcoming["betting_forecast"] == _snapshot_json(UPCOMING_RACE, "t-1")["betting_forecast"]
+
+  # Only a past file (as the backfill): no forecast.
+  (past_only,) = _rows(tables["races"], race_id=UK_RACE)
+  assert past_only["betting_forecast"] is None
+
+
 def test_meetings_come_from_latest_racecard(snapshot_tables):
   t1_card = json.loads(
     (FIXTURES / "future/racecards/date=2026-11-14/racecards-t-1.json").read_text()

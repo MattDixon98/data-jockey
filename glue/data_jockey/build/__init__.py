@@ -66,7 +66,8 @@ def build_all(
   (models.check_blend) gives model_value its blended_prob; None = no blend.
 
   Takes the raw reads (with source_file) of every snapshot. Everything but
-  odds_snapshots and runner_features use only each race's most trusted file.
+  odds_snapshots, runner_features and races.betting_forecast (the race-morning
+  line) use only each race's most trusted file.
 
   Anything another table is built from is cached: each table is written
   separately, and without the cache every model table would re-read the raw
@@ -88,7 +89,7 @@ def build_all(
   tables = {
     "courses": courses(racecards),
     "meetings": meetings(racecards),
-    "races": keep(races(racecards, races_raw)),
+    "races": keep(races(racecards, races_raw, all_race_files)),
     "runners": keep(runners(races_raw)),
     "horses": horses(races_raw),
     "jockeys": jockeys(races_raw),

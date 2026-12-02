@@ -89,7 +89,10 @@ class Race(SnapshotModel):
   winning_time = models.TextField(null=True)
   winning_time_seconds = models.FloatField(null=True)
   book_percentage = models.FloatField(null=True)
-  betting_forecast = models.TextField(null=True)
+  betting_forecast = models.TextField(
+    null=True,
+    help_text="The source's forecast line from the latest crawl before the race; null if it was never crawled before it.",
+  )
   verdict = models.TextField(null=True)
   snapshot = models.TextField(null=True, help_text="Which crawl the race's details come from: its latest.")
   race_type = models.TextField(null=True, help_text="FLAT, HURDLE, CHASE or N_H_FLAT.")

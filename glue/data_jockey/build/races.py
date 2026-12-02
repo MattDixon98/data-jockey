@@ -2,17 +2,37 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql.functions import coalesce, col, lit, to_date, when
 
 from data_jockey import conversions as conv
-from data_jockey.build.utilities import card_races, from_past, latest
+from data_jockey.build.utilities import card_races, from_past, latest, most_trusted, with_snapshot
 
 
-def select_race_columns() -> list[Column]:
+def forecast_text() -> Column:
+  """The file's betting forecast line, NULL when empty or "No Forecast Available."."""
   betting_forecast = conv.empty_to_null(col("betting_forecast"))
   has_forecast = betting_forecast != "No Forecast Available."
-  forecast = (
+  return (
     when(has_forecast, betting_forecast)
     .otherwise(lit(None))
   )
 
+
+def race_morning_forecasts(all_race_files: DataFrame) -> DataFrame:
+  """race_id, betting_forecast: from the most trusted pre-race file that has one
+  (today > t-1 > t-2 > t-3). Never from past: once a race is run the source
+  replaces the forecast with the SPs. Races with only a past file (the
+  backfill) have none."""
+  df = with_snapshot(all_race_files)
+  is_pre_race = col("snapshot") != "past"
+  df = df.select(
+    col("race_summary.race_summary_reference.id").alias("race_id"),
+    forecast_text().alias("betting_forecast"),
+    col("snapshot_rank"),
+  )
+  df = df.where(is_pre_race & col("betting_forecast").isNotNull())
+  df = most_trusted(df, ["race_id"])
+  return df.select("race_id", "betting_forecast").dropDuplicates(["race_id"])
+
+
+def select_race_columns() -> list[Column]:
   # A result is only trusted from past/; a later crawl can still show an
   # upcoming race as abandoned.
   stage_status = conv.result_status(col("race_summary.race_stage"))
@@ -46,14 +66,16 @@ def select_race_columns() -> list[Column]:
     from_past(winning_time).alias("winning_time"),
     from_past(winning_time_seconds).alias("winning_time_seconds"),
     col("on_course_book_percentage").alias("book_percentage"),
-    forecast.alias("betting_forecast"),
     col("snapshot"),
   ]
 
 
-def races(racecards: DataFrame, races_raw: DataFrame) -> DataFrame:
+def races(racecards: DataFrame, races_raw: DataFrame, all_race_files: DataFrame) -> DataFrame:
+  """`races_raw` = each race's most trusted file (race_files); `all_race_files`
+  = every snapshot, for the race-morning forecast."""
   df = races_raw.select(select_race_columns())
   df = latest(df, ["race_id"], [col("race_date").desc()])
+  df = df.join(race_morning_forecasts(all_race_files), "race_id", "left")
 
   # The racecard adds course, country (needed for race_type), going shortcode, surface and verdict.
   df = df.join(card_races(racecards), "race_id", "left")
