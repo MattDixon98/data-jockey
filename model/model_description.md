@@ -37,7 +37,7 @@ race data (collected daily) → clean tables → runner features ──► train
 
 ## 1. Features
 
-Each runner is described by 38 **features** (the model's inputs, `data_jockey_model/inputs.py`), built from
+Each runner is described by 36 **features** (the model's inputs, `data_jockey_model/inputs.py`), built from
 the `runner_features` table:
 
 | Group | Feature | What it is |
