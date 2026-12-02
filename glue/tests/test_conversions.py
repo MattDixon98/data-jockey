@@ -9,7 +9,7 @@ import math
 from decimal import Decimal
 
 import pytest
-from pyspark.sql.functions import aggregate, col, lit, posexplode, to_date
+from pyspark.sql.functions import aggregate, col, lit, posexplode
 
 from data_jockey import conversions as c
 
@@ -407,45 +407,6 @@ def test_lifetime_stat(spark, raw, expected):
     for field in ("run_count", "win_count", "place_count")
   )
   assert results == expected
-
-
-PREVIOUS_RESULTS_TYPE = "array<struct<date:string,position:bigint,amended_position:bigint>>"
-
-
-def run(date, position=2, amended_position=None):
-  return {"date": date, "position": position, "amended_position": amended_position}
-
-
-def convert_previous_results(spark, conversion, runs, race_date="2025-06-01"):
-  df = spark.createDataFrame([(runs, race_date)], f"runs {PREVIOUS_RESULTS_TYPE}, race_date string")
-  return df.select(conversion(col("runs"), to_date(col("race_date")))).first()[0]
-
-
-@pytest.mark.parametrize(
-  "runs, later, later_wins, sees_all",
-  [
-    # A next-day crawl of a past race: the race itself is the latest run.
-    ([run("2025-06-01", 1), run("2025-05-01")], 0, 0, True),
-    # Crawled later: two runs since (one won, one awarded the race), then the race.
-    ([run("2025-08-01", 1), run("2025-07-01", 3, 1), run("2025-06-01")], 2, 2, True),
-    # Six listed runs, all after the race: there may be more, unseen.
-    ([run(f"2025-{month:02d}-15") for month in range(12, 6, -1)], 6, 0, False),
-    # Fewer than six runs, all after the race: the horse's whole record.
-    ([run("2025-09-01"), run("2025-08-01")], 2, 0, True),
-    # Debutant on a race-morning card.
-    ([], 0, 0, True),
-  ],
-)
-def test_runs_after_the_race(spark, runs, later, later_wins, sees_all):
-  later_runs = lambda runs, race_date: c.runs_after(runs, race_date)
-  assert len(convert_previous_results(spark, later_runs, runs)) == later
-  wins = lambda runs, race_date: c.wins_in(c.runs_after(runs, race_date))
-  assert convert_previous_results(spark, wins, runs) == later_wins
-  assert convert_previous_results(spark, c.lists_every_run_after, runs) is sees_all
-
-
-def test_no_previous_results_cannot_see_later_runs(spark):
-  assert convert_previous_results(spark, c.lists_every_run_after, None) is False
 
 
 @pytest.mark.parametrize("raw, expected", [("Good", "Good"), ("", None), ("   ", None), (None, None)])

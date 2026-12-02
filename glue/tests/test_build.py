@@ -9,6 +9,7 @@ The snapshot tests use every crawl of two more races, with their racecards:
 t-3, t-2 and t-1, with four entries dropped by t-1).
 """
 
+import datetime
 import json
 import math
 import shutil
@@ -19,7 +20,7 @@ from pyspark.sql.functions import sum as spark_sum
 
 from conftest import CARD_FILES, FIXTURES, MODEL, RACE_FILES, build_tables
 from data_jockey import build, conversions, raw_schemas
-from data_jockey.build.runner_features import KNOWN_RUN_COLUMNS, known_runs, own_runs
+from data_jockey.build.runner_features import KNOWN_RUN_COLUMNS, known_runs, own_runs, with_lifetime_counts
 from data_jockey.build.model_odds import model_odds
 from data_jockey.build.model_scorecard import graded_view_rows, model_calibration, model_scorecard
 from data_jockey.build.model_value import MAX_MARKET_ODDS_DECIMAL, MIN_EXPECTED_VALUE, MIN_MODEL_PROB, model_value
@@ -614,6 +615,34 @@ def test_known_runs_prefer_our_result(spark, tables):
   assert all(run.finish_position == 99 for run in uk_race)
   # Earlier runs only the source lists are still there.
   assert known.where(col("race_date") < "2026-11-10").count() > 0
+
+
+def test_lifetime_counts_take_off_every_later_run(spark):
+  """Horse 7 ran on 1 May, 1 Jun (this race, won), 1 Jul (won), 1 Sep and 1 Jan."""
+  day = datetime.date.fromisoformat
+  runs = spark.createDataFrame(
+    [(7, day(d), won) for d, won in [
+      ("2025-05-01", 0), ("2025-06-01", 1), ("2025-07-01", 1), ("2025-09-01", 0), ("2026-01-01", 0),
+    ]],
+    "horse_id bigint, run_date date, is_win int",
+  )
+  targets = spark.createDataFrame(
+    [
+      # Past file crawled in Oct (latest listed run 1 Sep): its 20 runs / 5 wins count this race and
+      # the July and Sept runs, not January's.
+      (1, "past", 7, day("2025-06-01"), 20, 5, day("2025-09-01"), 1, 1),
+      # Past file crawled the next day: only the race itself comes off.
+      (2, "past", 7, day("2025-06-01"), 18, 4, day("2025-06-01"), 1, 1),
+      # Race-morning file: nothing comes off.
+      (3, "today", 7, day("2025-06-01"), 17, 3, day("2025-05-01"), 0, 0),
+      # No counts from the source: still none.
+      (4, "past", 7, day("2025-06-01"), None, None, day("2025-09-01"), 1, 1),
+    ],
+    "ride_id bigint, snapshot string, horse_id bigint, race_date date, _file_runs int, _file_wins int, "
+    "_counted_to date, _this_race int, _won_this_race int",
+  )
+  rows = {r.ride_id: (r.lifetime_runs, r.lifetime_wins) for r in with_lifetime_counts(targets, runs).collect()}
+  assert rows == {1: (17, 3), 2: (17, 3), 3: (17, 3), 4: (None, None)}
 
 
 def test_amended_result_is_used(snapshot_tables):

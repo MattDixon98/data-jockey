@@ -12,9 +12,11 @@ as of the crawl: in a past file they already include the race itself, so past
 rows take it off again (a run, and a win if it won): checked 27 Nov against
 the race-morning file for 4,382 runners, runs exact for 98.5%, wins exact. A
 file crawled long after its race (a backfill) also counts every run since,
-which its previous_results list: those come off too, and when the list doesn't
-reach back to the race the counts are NULL (1 Dec: 58% of the Aug-Nov backfill's
-rides had later runs counted, 10% later wins). Places are left out: the
+which come off too: every run we know of between the race and the file's
+latest listed run (with_lifetime_counts). 1 Dec: 58% of the Aug-Nov backfill's
+rides had later runs counted, 10% later wins; first fixed from the file's own 6
+listed runs only (NULL when they didn't reach back: most older races), then
+from every known run (2 Dec). Places are left out: the
 source counts each-way places, whose terms depend on the field. Without the
 source's counts, our own known runs and wins stand in.
 
@@ -53,7 +55,7 @@ t-3) gets a neutral value plus a flag column saying so.
 
 from pyspark.sql import Column, DataFrame, Window
 from pyspark.sql.functions import array_contains, avg, coalesce, col, count, datediff, exists, last, least, lit, when
-from pyspark.sql.functions import greatest, row_number, size, transform
+from pyspark.sql.functions import array_max, greatest, row_number, to_date, transform
 from pyspark.sql.functions import max as spark_max
 from pyspark.sql.functions import sum as spark_sum
 
@@ -93,30 +95,13 @@ def select_target_columns() -> list[Column]:
   finish_position = conv.finish_position(ride.ride_status, position)
   distance_yards = conv.distance_yards(col("race_distance"))
 
-  # Career counts before this race. The file's counts are as of its crawl:
-  # a past file's include the race itself, and a backfilled file's (crawled
-  # long after the race) every run since, which previous_results lists. Take
-  # both off; when the list doesn't reach back to the race, the later runs
-  # can't all be seen, so the counts are unknown (NULL).
+  # The file's career counts, as of its crawl (with_lifetime_counts takes off
+  # what came after the race), and how far they go: the latest run its
+  # previous_results lists (the horse's latest runs when it was crawled).
   stats = ride.horse_lifetime_stats
-  file_runs = conv.lifetime_stat(stats, "run_count")
-  file_wins = conv.lifetime_stat(stats, "win_count")
-  previous_results = ride.horse.previous_results
-  later_runs = conv.runs_after(previous_results, col("race_date"))
-  later_run_count = size(later_runs)
-  later_win_count = conv.wins_in(later_runs)
-  sees_every_later_run = conv.lists_every_run_after(previous_results, col("race_date"))
+  listed_dates = transform(ride.horse.previous_results, lambda run: to_date(run.getField("date")))
   is_past = col("snapshot") == "past"
-  this_race = is_past.cast("int")
-  won_this_race = (is_past & coalesce(position == 1, lit(False))).cast("int")
-  lifetime_runs = (
-    when(sees_every_later_run, greatest(file_runs - later_run_count - this_race, lit(0)))
-    .otherwise(lit(None))
-  )
-  lifetime_wins = (
-    when(sees_every_later_run, greatest(file_wins - later_win_count - won_this_race, lit(0)))
-    .otherwise(lit(None))
-  )
+  won_this_race = is_past & coalesce(position == 1, lit(False))
 
   return [
     ride.ride_reference.id.alias("ride_id"),
@@ -135,8 +120,11 @@ def select_target_columns() -> list[Column]:
     conv.weight_lbs(ride.handicap).alias("weight_lbs"),
     ride.draw_number.cast("int").alias("draw"),
     transform(ride.insights, lambda insight: insight.type).alias("insight_types"),
-    lifetime_runs.alias("lifetime_runs"),
-    lifetime_wins.alias("lifetime_wins"),
+    conv.lifetime_stat(stats, "run_count").alias("_file_runs"),
+    conv.lifetime_stat(stats, "win_count").alias("_file_wins"),
+    array_max(listed_dates).alias("_counted_to"),
+    is_past.cast("int").alias("_this_race"),
+    won_this_race.cast("int").alias("_won_this_race"),
     from_past(finish_position).alias("finish_position"),
   ]
 
@@ -540,6 +528,50 @@ def select_runner_feature_columns() -> list[Column]:
   ]
 
 
+def with_lifetime_counts(targets: DataFrame, horse_runs: DataFrame) -> DataFrame:
+  """lifetime_runs and lifetime_wins before each race, from the file's counts.
+
+  Those are as of the crawl, which reaches to the latest run its
+  previous_results lists: a past file's include the race itself (taken off
+  for past rows), and a file crawled long after its race (a backfill) every
+  run since. Those later runs come off too: every run we know of (horse_runs,
+  our own results plus every file's listings) after the race and up to that
+  latest listed run. Next-day and race-morning files have none. A foreign run
+  nobody listed would be missed, leaving the count a little high.
+  """
+  window = targets.where(col("_counted_to") > col("race_date")).select(
+    "ride_id",
+    "snapshot",
+    "horse_id",
+    col("race_date").alias("_from"),
+    "_counted_to",
+  )
+  runs = horse_runs.select(col("horse_id").alias("_horse_id"), "run_date", "is_win")
+  is_same_horse = col("horse_id") == col("_horse_id")
+  is_after_race = col("run_date") > col("_from")
+  is_counted = col("run_date") <= col("_counted_to")
+  later = window.join(runs, is_same_horse & is_after_race & is_counted).groupBy("ride_id", "snapshot").agg(
+    count(lit(1)).alias("_later_runs"),
+    spark_sum("is_win").alias("_later_wins"),
+  )
+  df = targets.join(later, ["ride_id", "snapshot"], "left")
+  later_runs = coalesce(col("_later_runs"), lit(0))
+  later_wins = coalesce(col("_later_wins"), lit(0))
+  # greatest() skips NULLs: no counts from the source must stay NULL (known runs stand in).
+  has_counts = col("_file_runs").isNotNull() & col("_file_wins").isNotNull()
+  lifetime_runs = (
+    when(has_counts, greatest(col("_file_runs") - later_runs - col("_this_race"), lit(0)))
+    .otherwise(lit(None))
+  )
+  lifetime_wins = (
+    when(has_counts, greatest(col("_file_wins") - later_wins - col("_won_this_race"), lit(0)))
+    .otherwise(lit(None))
+  )
+  df = df.withColumn("lifetime_runs", lifetime_runs).withColumn("lifetime_wins", lifetime_wins)
+  helpers = ["_file_runs", "_file_wins", "_counted_to", "_this_race", "_won_this_race", "_later_runs", "_later_wins"]
+  return df.drop(*helpers)
+
+
 def runner_features(
   all_race_files: DataFrame,
   races: DataFrame,
@@ -547,8 +579,8 @@ def runner_features(
   courses: DataFrame,
 ) -> DataFrame:
   """Takes every raw race file (all snapshots) plus the built races, runners and courses tables."""
-  df = targets(all_race_files, races)
   horse_runs = horse_history(known_runs(all_race_files, runners, races, courses))
+  df = with_lifetime_counts(targets(all_race_files, races), horse_runs)
   rider_runs = ride_history(runners, races)
   drawn_runs = draw_history(runners, races)
 
