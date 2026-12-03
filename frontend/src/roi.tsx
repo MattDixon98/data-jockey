@@ -66,15 +66,23 @@ export function lastYear(points: RoiPoint[]): RoiPoint[] {
   return points.filter((point) => point.day > from);
 }
 
-/** Round tick values (1, 2, 2.5 or 5 × 10^n apart) covering min..max, about `count` of them. */
-function ticks(min: number, max: number, count = 5): number[] {
-  const rough = (max - min) / count || 0.01;
-  const magnitude = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((s) => s >= rough) ?? rough;
+/**
+ * Round tick values (1, 2, 2.5 or 5 × 10^n apart) from a tick at or below min to one at
+ * or above max, so every value sits inside the axis: the finest step that needs at most
+ * `intervals` gaps, so the axis hugs the data instead of jumping to the next power of ten.
+ */
+function ticks(min: number, max: number, intervals = 5): number[] {
+  const span = max - min || 0.01;
+  const magnitude = 10 ** Math.floor(Math.log10(span / intervals));
+  const steps = [1, 2, 2.5, 5, 10, 20].map((m) => m * magnitude);
+  const bounds = (step: number) => [
+    Math.floor(Number((min / step).toFixed(10))),
+    Math.ceil(Number((max / step).toFixed(10))),
+  ];
+  const step = steps.find((s) => bounds(s)[1] - bounds(s)[0] <= intervals) ?? steps[steps.length - 1];
+  const [first, last] = bounds(step);
   const values = [];
-  for (let value = Math.floor(min / step) * step; value <= max + step / 2; value += step) {
-    values.push(Number(value.toFixed(10)));
-  }
+  for (let i = first; i <= last; i++) values.push(Number((i * step).toFixed(10)));
   return values;
 }
 
@@ -185,11 +193,6 @@ export function RoiChart({ points, cumulative }: { points: RoiPoint[]; cumulativ
   const values = points.flatMap((point) => [point.model, point.market]).filter((v): v is number => v !== null);
   if (!points.length || !values.length) return <p className="muted">No daily results yet.</p>;
 
-  // A fixed -50%..+50% scale, so views and race groups compare at a glance; it only
-  // stretches if a value falls outside it (single days often do).
-  const yTicks = ticks(Math.min(-0.5, ...values), Math.max(0.5, ...values), 4);
-  const yMin = yTicks[0];
-  const yMax = yTicks[yTicks.length - 1];
   const times = points.map((point) => Date.parse(`${point.day}T12:00:00Z`));
   const tMin = times[0];
   const tMax = times[times.length - 1];
@@ -198,6 +201,10 @@ export function RoiChart({ points, cumulative }: { points: RoiPoint[]; cumulativ
   const plotWidth = WIDTH - MARGIN.left - MARGIN.right;
   // Shorter on phones, so the lines don't flatten out on a wide screen or tower on a narrow one.
   const plotHeight = Math.round(Math.min(280, Math.max(180, WIDTH * 0.32)));
+  // Fitted to the data, always including 0 (break-even), so the zero line is on the chart.
+  const yTicks = ticks(Math.min(0, ...values), Math.max(0, ...values));
+  const yMin = yTicks[0];
+  const yMax = yTicks[yTicks.length - 1];
   const HEIGHT = MARGIN.top + plotHeight + MARGIN.bottom;
   const axisY = MARGIN.top + plotHeight;
   const xAt = (time: number) => MARGIN.left + (tMax > tMin ? ((time - tMin) / tSpan) * plotWidth : plotWidth / 2);
