@@ -31,7 +31,7 @@ Thumbs.db
 .idea/
 
 # Personal to-do list
-TODO.md
+TODO*
 
 # Model training: wheel build output and local dry runs
 model/build/
