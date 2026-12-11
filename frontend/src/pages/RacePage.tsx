@@ -11,6 +11,7 @@ import {
   ValueBadge,
 } from "../components";
 import { longDate, ordinal, percent, raceTypeLabel } from "../format";
+import { usePageMeta } from "../meta";
 import { type SortKeys, useSortable } from "../sort";
 import type { Runner } from "../types";
 
@@ -31,6 +32,11 @@ export default function RacePage() {
   const done = race?.result_status === "complete";
   const { rows: runners, header } = useSortable(race?.runners ?? [], RUNNER_SORT);
   const favourites = marketFavourites(race?.runners ?? []);
+  const where = race ? `${race.race_time} ${race.course?.name ?? ""}`.trim() : null;
+  usePageMeta(
+    race ? `${where}, ${longDate(race.race_date)}` : null,
+    race ? `${done ? "Result" : "Racecard"} for the ${where} on ${longDate(race.race_date)}: ${race.name}, with our win odds next to the market's.` : null,
+  );
 
   return (
     <Status query={query}>

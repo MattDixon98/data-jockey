@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useMeetings, useUndervalued } from "../api";
 import { isOurFavourite, OurOdds, RaceLink, Status, ValueBadge } from "../components";
 import { addDays, longDate, ordinal, raceTypeLabel, todayUk } from "../format";
+import { usePageMeta } from "../meta";
 import { type SortKeys, useSortable } from "../sort";
 import type { Meeting, Pick } from "../types";
 
@@ -164,6 +165,7 @@ export default function Home() {
   const today = todayUk();
   const date = params.get("date") ?? today;
   const meetings = useMeetings(date);
+  usePageMeta(params.has("date") ? `Racing on ${longDate(date)}` : null);
   // Changing day drops the course filter: that course may not race on the new day.
   const go = (to: string) => setParams(to === today ? {} : { date: to });
 

@@ -3,10 +3,12 @@ import { useState } from "react";
 import { useDailyScorecard, useScorecard } from "../api";
 import { Status } from "../components";
 import { percent, signedPercent } from "../format";
+import { usePageMeta } from "../meta";
 import { RoiChart, lastYear, roiByDay } from "../roi";
 
 export default function Scorecard() {
   const query = useScorecard();
+  usePageMeta("Track record", "How Data Jockey's win odds have done against the starting price on races the model wasn't trained on.");
   const rows = (query.data ?? []).filter(
     (row) => row.period_type === "all" && row.view === "after_race" && row.race_group === "all",
   );
