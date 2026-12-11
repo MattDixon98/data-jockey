@@ -3,9 +3,15 @@ import { Link, NavLink, Route, Routes } from "react-router-dom";
 import { useSnapshotInfo } from "./api";
 // Trimmed and scaled (2x for high-DPI screens) from assets/data_jockey_logo.png.
 import logo from "./assets/logo.png";
+import { usePageMeta } from "./meta";
 import Home from "./pages/Home";
 import RacePage from "./pages/RacePage";
 import Scorecard from "./pages/Scorecard";
+
+function NotFound() {
+  usePageMeta("Page not found");
+  return <p>Page not found.</p>;
+}
 
 function Footer() {
   const { data } = useSnapshotInfo();
@@ -39,7 +45,7 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/races/:raceId" element={<RacePage />} />
           <Route path="/scorecard" element={<Scorecard />} />
-          <Route path="*" element={<p>Page not found.</p>} />
+          <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
       <Footer />
