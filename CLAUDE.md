@@ -106,7 +106,7 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
    S3 reading is incremental), builds every table and replaces each with
    `writeTo(...).overwrite(lit(True))` — one Iceberg commit per table. Catalog is
    `glue_catalog`, database `data_jockey`, warehouse bucket `data-jockey-clean-<account>`.
-   EventBridge Scheduler starts it daily at 07:00 Europe/London (`data-jockey-rebuild-clean-tables-daily`).
+   EventBridge Scheduler starts it daily at 07:00 Europe/London (`data-jockey-rebuild-clean-tables-daily`), as a Flex run (cheaper, may start late; one retry).
 4. **Serving snapshot** ([glue/data_jockey/serving.py](glue/data_jockey/serving.py)): the job's last step reads the
    committed tables back, keeps the UK/IRE rows (`uk_ire_tables()`; no runner_features) and writes one SQLite file
    (`write_sqlite()`: PK = `TABLE_KEYS`, dates as ISO text, booleans 0/1, arrays JSON, `snapshot_info.built_at`,

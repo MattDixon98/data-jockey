@@ -61,6 +61,9 @@ args = getResolvedOptions(
 # Raw files fetched at once while staging, and per append to raw_files.
 FETCH_THREADS = 32
 STAGE_BATCH = 2000
+# Compact raw_files past this many data files (small targets: a rewrite task opens all its files at once).
+COMPACT_ABOVE_FILES = 50
+COMPACT_TARGET_BYTES = 32 * 1024 * 1024
 
 def read_models(location: str) -> list[dict]:
   """Every promoted model under `location` (s3://bucket/model/): promoted/*.json plus current.json, checked and ordered."""
@@ -172,8 +175,18 @@ def stage_raw_files(staging_table: str, raw_bucket: str, restage: bool) -> None:
       rows = []
       for fetch in fetches:
         rows.append(fetch.result())
-      spark.createDataFrame(rows, schema).writeTo(staging_table).append()
+      # One file per append.
+      spark.createDataFrame(rows, schema).coalesce(1).writeTo(staging_table).append()
       print(f"Staged {start + len(batch)} of {len(to_add)}")
+
+  data_files = spark.table(f"{staging_table}.files").count()
+  if data_files > COMPACT_ABOVE_FILES:
+    table_name = staging_table.removeprefix(f"{CATALOG}.")
+    spark.sql(
+      f"CALL {CATALOG}.system.rewrite_data_files(table => '{table_name}', "
+      f"options => map('target-file-size-bytes', '{COMPACT_TARGET_BYTES}'))"
+    )
+    print(f"Compacted {staging_table}: {data_files} data files")
 
   # Exactly one row per file in the bucket, or the rebuild would read stale or missing data.
   check = spark.table(staging_table).selectExpr("count(*) AS row_count", "count(DISTINCT source_file) AS file_count").first()
@@ -193,11 +206,10 @@ conf = (
   .set(f"spark.sql.catalog.{CATALOG}.warehouse", args["warehouse"])
   # Race dates are calendar dates; keep them from shifting with the cluster's zone.
   .set("spark.sql.session.timeZone", "UTC")
-  # Plan text (for the UI/listeners, built on every write) is uncapped by default, and the
-  # model tables' plans are long (model_odds has one scoring branch per promoted model;
-  # build_all checkpoints them, see keep=). Same cap as tests/conftest.py; only the
-  # description is cut, results are the same.
+  # Cap plan text (model_odds' plans grow per model); same as tests/conftest.py, results unchanged.
   .set("spark.sql.maxPlanStringLength", "1m")
+  # A read task opens all its files at once; the default pool (50) ran out on raw_files' small files.
+  .set(f"spark.sql.catalog.{CATALOG}.http-client.apache.max-connections", "200")
 )
 
 sc = SparkContext.getOrCreate(conf=conf)
@@ -207,8 +219,7 @@ spark = glue_context.spark_session
 job = Job(glue_context)
 job.init(args["JOB_NAME"], args)
 
-# Read the models first, but hold any problem until the end: results,
-# racecards and the rest should still update without them.
+# Model problems fail the job only at the end, so the other tables still update.
 models = None
 model_error = None
 try:
@@ -218,8 +229,7 @@ except (ModelError, ClientError) as error:
   model_error = error
   print(f"Models not loaded, model_odds will be skipped: {error}")
 
-# The blend is optional: none yet = the flag uses our probability. A broken
-# one is left out (same as none) and fails the job at the end.
+# Optional; a broken blend is left out and fails the job at the end.
 blend = None
 blend_error = None
 try:
@@ -231,8 +241,7 @@ except (ModelError, ClientError) as error:
 
 db = f"{CATALOG}.{args['database']}"
 
-# Every snapshot (past/, today/ and future/ t-N files), read from the staged
-# copy rather than thousands of small files on S3.
+# Every snapshot, read from the staged copy rather than thousands of small S3 files.
 staging_table = f"{db}.{staging.STAGING_TABLE}"
 spark.sql(staging.RAW_FILES_DDL.format(db=db))
 restage = args["restage_raw"].lower() == "true"
@@ -244,8 +253,7 @@ races = staging.parse_staged(raw_files, "races", raw_schemas.RACE).cache()
 
 for name, ddl in TABLES.items():
   spark.sql(ddl.format(db=db))
-  # CREATE TABLE IF NOT EXISTS leaves an existing table alone, and conform()
-  # follows the live schema, so a new DDL column would silently never be written.
+  # CREATE TABLE IF NOT EXISTS won't add a new DDL column, so it would silently go unwritten.
   live_columns = spark.table(f"{db}.{name}").columns
   missing = [column for column in ddl_columns(name) if column not in live_columns]
   if missing:
@@ -254,13 +262,11 @@ for name, ddl in TABLES.items():
 for name, df in build.build_all(racecards, races, models, keep=build.checkpoint, blend=blend).items():
   table = f"{db}.{name}"
   clean = build.conform(df, spark.table(table).schema)
-  # Full rebuild: replace every row in one commit (the old version stays in
-  # the table's history for time travel / rollback).
+  # Full rebuild in one commit (old version kept for time travel).
   clean.writeTo(table).overwrite(lit(True))
   print(f"{table}: {spark.table(table).count()} rows")
 
-# The serving snapshot, from the tables as committed (so a model_odds that
-# kept its previous rows is exported as it stands).
+# The serving snapshot, from the tables as committed.
 committed_tables = {}
 for name in TABLES:
   committed_tables[name] = spark.table(f"{db}.{name}")

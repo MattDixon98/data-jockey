@@ -38,11 +38,7 @@ Resources:
         Description: Clean racing tables (Iceberg)
         LocationUri: !Sub s3://${WarehouseBucket}/warehouse/data_jockey.db
 
-  # The website's Docker images (backend/compose.yaml), pushed by
-  # backend/scripts/push_images.sh and pulled by the web server. Here rather than
-  # in the web stack so ./deploy web-kill leaves them (and web-start pulls straight
-  # away), like the clean bucket the web deploy already uses. Each keeps its last
-  # 5 images (tagged with the git commit), inside ECR's 500 MB free tier.
+  # The website's images (push_images.sh); here so web-kill keeps them. Last 5 kept (ECR free tier).
   WebImageRepository:
     Type: AWS::ECR::Repository
     DeletionPolicy: Retain
@@ -118,8 +114,7 @@ Resources:
             ]
           }
 
-  # Role name is generated from the stack name (data-jockey-glue-...), which
-  # keeps it inside the deployer policy's data-jockey-* scope.
+  # Name from the stack (data-jockey-glue-...), inside the deployer policy's scope.
   GlueJobRole:
     Type: AWS::IAM::Role
     Properties:
@@ -165,8 +160,10 @@ Resources:
       GlueVersion: "5.0"
       WorkerType: G.1X
       NumberOfWorkers: 2
+      # ~34% cheaper; may start late or be interrupted (hence one retry, reruns are safe).
+      ExecutionClass: FLEX
       Timeout: 60
-      MaxRetries: 0
+      MaxRetries: 1
       Command:
         Name: glueetl
         PythonVersion: "3"
@@ -188,13 +185,10 @@ Resources:
         --model_location: !Sub s3://${WarehouseBucket}/model/
         # The website's SQLite snapshot, written at the end of every run (data_jockey/serving.py).
         --snapshot_location: !Sub s3://${WarehouseBucket}/serving/data_jockey.sqlite3
-        # "true" empties raw_files and stages every raw file again (data_jockey/staging.py);
-        # override for one run with start-job-run --arguments '{"--restage_raw":"true"}'.
+        # "true" restages every raw file: start-job-run --arguments '{"--restage_raw":"true"}'.
         --restage_raw: "false"
 
-  # Daily rebuild after the morning crawls (06:00-06:20: yesterday's results to
-  # past/, today and t-1..t-3 to today/ and future/). Role name is generated
-  # from the stack name, like GlueJobRole.
+  # Daily rebuild after the 06:00-06:20 crawls.
   ScheduleRole:
     Type: AWS::IAM::Role
     Properties:
@@ -229,8 +223,7 @@ Resources:
         RoleArn: !GetAtt ScheduleRole.Arn
         Input: !Sub '{"JobName": "${CleanTablesJob}"}'
         RetryPolicy:
-          # A failed start (e.g. a run still going) isn't worth retrying; the
-          # next morning's run rebuilds everything anyway.
+          # No retry: the next morning's run rebuilds everything.
           MaximumRetryAttempts: 0
 
 Outputs:
