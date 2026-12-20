@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { useMeetings, useUndervalued } from "../api";
-import { isOurFavourite, OurOdds, RaceLink, Status, ValueBadge } from "../components";
+import { ChanceBadge, isOurFavourite, OurOdds, RaceLink, Status, ValueBadge } from "../components";
 import { addDays, longDate, ordinal, raceTypeLabel, todayUk } from "../format";
 import { usePageMeta } from "../meta";
 import { type SortKeys, useSortable } from "../sort";
@@ -80,7 +80,7 @@ function PicksTable({ date, title, description, empty, include }: PicksTableProp
                     {pick.finish_position && <div className="muted small">Finished {ordinal(pick.finish_position)}</div>}
                   </td>
                   <td>
-                    <ValueBadge runner={pick} />
+                    <ValueBadge runner={pick} /> <ChanceBadge runner={pick} />
                   </td>
                   <td className="num">{pick.model_value?.market_odds ?? "–"}</td>
                   <td className="num">

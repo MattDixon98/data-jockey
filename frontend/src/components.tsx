@@ -21,6 +21,20 @@ export function ValueBadge({ runner }: { runner: Runner }) {
   );
 }
 
+/** Our win chance at or above this gets a ChanceBadge. */
+export const STRONG_CHANCE = 0.4;
+
+/** Our model's chance of winning, shown only when it's STRONG_CHANCE or more. */
+export function ChanceBadge({ runner }: { runner: Runner }) {
+  const chance = runner.model_odds?.model_prob;
+  if (chance == null || chance < STRONG_CHANCE) return null;
+  return (
+    <span className="badge chance" title="Our model's chance of this horse winning its race">
+      🥇 {percent(chance)} chance to win
+    </span>
+  );
+}
+
 /**
  * The market favourite(s) of a race, by ride id. Once a race has run the
  * source marks the SP favourite (joint and co-favourites too); before that it's
