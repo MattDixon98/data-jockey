@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 
 import { percent, signedPercent } from "./format";
+import { Odds } from "./odds";
 import type { Runner } from "./types";
 
 export function Status({ query, children }: { query: { isLoading: boolean; error: Error | null }; children: React.ReactNode }) {
@@ -71,7 +72,7 @@ export function OurOdds({ runner }: { runner: Runner }) {
   if (!odds) return <span className="muted">–</span>;
   return (
     <span title={`${percent(odds.model_prob, 1)} chance`}>
-      {odds.model_odds ?? "–"}
+      <Odds fractional={odds.model_odds} decimal={odds.model_odds_decimal} />
       {odds.in_sample && <sup title="Trained on this race, so not a fair test"> *</sup>}
     </span>
   );

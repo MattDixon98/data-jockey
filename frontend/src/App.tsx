@@ -4,6 +4,7 @@ import { useSnapshotInfo } from "./api";
 // Trimmed and scaled (2x for high-DPI screens) from assets/data_jockey_logo.png.
 import logo from "./assets/logo.png";
 import { usePageMeta } from "./meta";
+import { OddsToggle } from "./odds";
 import Home from "./pages/Home";
 import RacePage from "./pages/RacePage";
 import Scorecard from "./pages/Scorecard";
@@ -30,6 +31,9 @@ export default function App() {
   return (
     <>
       <header>
+        <div className="header-start">
+          <OddsToggle />
+        </div>
         <Link to="/" className="brand">
           <img src={logo} alt="Data Jockey" width={216} height={67} />
         </Link>

@@ -12,6 +12,7 @@ import {
 } from "../components";
 import { longDate, ordinal, percent, raceTypeLabel } from "../format";
 import { usePageMeta } from "../meta";
+import { Odds } from "../odds";
 import { type SortKeys, useSortable } from "../sort";
 import type { Runner } from "../types";
 
@@ -94,7 +95,9 @@ export default function RacePage() {
                       {runner.jockey?.name}
                       <div className="muted small">{runner.trainer?.name}</div>
                     </td>
-                    <td className="num">{runner.odds ?? "–"}</td>
+                    <td className="num">
+                      <Odds fractional={runner.odds} decimal={runner.odds_decimal} />
+                    </td>
                     <td className="num">
                       <OurOdds runner={runner} />
                     </td>

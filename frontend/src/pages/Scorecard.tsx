@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { useDailyScorecard, useScorecard } from "../api";
+import { Choice } from "../choice";
 import { Status } from "../components";
 import { percent, signedPercent } from "../format";
 import { usePageMeta } from "../meta";
@@ -71,28 +72,6 @@ const VIEWS = [
   { key: "after_race", label: "After the race", hint: "market = SP" },
   { key: "site_pick", label: "Race morning", hint: "market = forecast" },
 ];
-
-function Choice<T extends string>({ options, value, onChange }: {
-  options: { key: T; label: string; title?: string }[];
-  value: T;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <div className="choice">
-      {options.map((option) => (
-        <button
-          key={option.key}
-          className={option.key === value ? "active" : undefined}
-          aria-pressed={option.key === value}
-          title={option.title}
-          onClick={() => onChange(option.key)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /** Top-pick ROI by race day, ours vs the market's favourite. */
 function TopPickRoi() {
