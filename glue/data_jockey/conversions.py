@@ -139,10 +139,15 @@ DISTANCE_BANDS = [
   (4950, "19-22f"),
 ]
 LONGEST_DISTANCE_BAND = "23f+"
-# going_shortcode -> going group. Yielding is Ireland's word for good to soft.
+# going_shortcode -> going group. The source gives every country the same codes
+# (French "Very Soft" and Irish "Yielding to Soft" come as SFT). Yielding is
+# Ireland's word for good to soft. FST and SLP are dirt words (US, UAE; also US
+# turf races moved to the dirt); a dirt track called Good or Firm keeps the turf
+# group, as form rows have no surface to tell them apart.
 GOING_GROUPS = {
   "HRD": "FIRM",
   "FRM": "FIRM",
+  "FM": "FIRM",
   "GF": "FIRM",
   "GD": "GOOD",
   "GS": "GOOD_TO_SOFT",
@@ -153,6 +158,8 @@ GOING_GROUPS = {
   "STF": "STANDARD",
   "STS": "STANDARD",
   "SLW": "STANDARD",
+  "FST": "DIRT_FAST",
+  "SLP": "DIRT_WET",
 }
 
 # Courses' country short_name for Great Britain and Ireland.
@@ -455,7 +462,8 @@ def distance_band(yards: Column) -> Column:
 
 
 def going_group(going_shortcode: Column) -> Column:
-  """going_shortcode -> FIRM, GOOD, GOOD_TO_SOFT, SOFT, HEAVY or STANDARD (all-weather); dirt codes (FST, SLP) and anything unknown -> NULL."""
+  """going_shortcode -> FIRM, GOOD, GOOD_TO_SOFT, SOFT, HEAVY, STANDARD (all-weather),
+  DIRT_FAST or DIRT_WET (GOING_GROUPS); anything unknown -> NULL."""
   code = upper(trim(going_shortcode))
   group = when(code.isNull(), lit(None))
   for shortcode, name in GOING_GROUPS.items():

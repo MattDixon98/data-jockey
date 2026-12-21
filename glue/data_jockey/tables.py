@@ -231,7 +231,7 @@ TABLES: dict[str, str] = {
           race_type           STRING,
           has_handicap        BOOLEAN COMMENT 'Weights set to even out ratings; FALSE if unknown',
           distance_band       STRING  COMMENT 'e.g. 9-11f',
-          going_group         STRING  COMMENT 'FIRM, GOOD, GOOD_TO_SOFT, SOFT, HEAVY, STANDARD; NULL if unknown',
+          going_group         STRING  COMMENT 'FIRM, GOOD, GOOD_TO_SOFT, SOFT, HEAVY, STANDARD, DIRT_FAST, DIRT_WET; NULL if unknown',
           field_size          INT     COMMENT 'Runners at this snapshot',
           official_rating     INT,
           rating_diff         DOUBLE  COMMENT 'Rating minus the field average; 0 if unrated',
