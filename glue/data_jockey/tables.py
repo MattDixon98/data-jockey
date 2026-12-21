@@ -318,7 +318,8 @@ TABLES: dict[str, str] = {
           trainer_upgrade     DOUBLE  COMMENT 'Trainer win rate minus the last run trainer rate as of today; 0 if the same trainer',
           prize_level         DOUBLE  COMMENT 'ln(winner prize / median winner prize for its area and year): class from prize money; NULL if none',
           has_prize_change    BOOLEAN COMMENT 'This race and its last run with one both have a prize_level',
-          prize_drop          DOUBLE  COMMENT 'Last run prize_level minus this race: > 0 = down in grade; 0 if unknown'
+          prize_drop          DOUBLE  COMMENT 'Last run prize_level minus this race: > 0 = down in grade; 0 if unknown',
+          region              STRING  COMMENT 'UK_IRE (the live model) or USA (a trial): each region is modelled on its own'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,

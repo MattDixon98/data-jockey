@@ -87,7 +87,13 @@ def normalise_odds(df: DataFrame) -> DataFrame:
   return df.withColumn("model_prob", model_prob)
 
 
+# The region the promoted models are trained on (model/data_jockey_model/data.py);
+# runner_features' other regions (the USA trial) aren't priced.
+MODEL_REGION = "UK_IRE"
+
+
 def model_odds(runner_features: DataFrame, models: list[dict]) -> DataFrame:
+  runner_features = runner_features.where(col("region") == MODEL_REGION)
   priced = []
   for model, after, up_to in date_ranges(models):
     model_rows = model_priced_by(runner_features, model, after, up_to)

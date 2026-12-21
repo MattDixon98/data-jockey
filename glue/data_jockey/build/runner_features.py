@@ -20,13 +20,15 @@ from every known run (2 Dec). Places are left out: the
 source counts each-way places, whose terms depend on the field. Without the
 source's counts, our own known runs and wins stand in.
 
-UK/IRE races only, and only rides that are RUNNERs at that snapshot (the
+Races in a modelled region only (`conversions.model_region`: UK_IRE, the live
+model's, and USA, a trial), named in `region`; training and model_odds take
+one region. Only rides that are RUNNERs at that snapshot (the
 field the odds are shared across). Built from every snapshot's file, like
 odds_snapshots: entries come and go between t-3 and the off, and the field
 features follow them.
 
-Horse history (known_runs) is our own result for every complete UK/IRE race
-we crawled, plus horse_form rebuilt from every snapshot's file for the rest
+Horse history (known_runs) is our own result for every complete race we
+crawled in a modelled region, plus horse_form rebuilt from every snapshot's file for the rest
 (the horse_form table only reads each race's most trusted file), so an entry
 that drops out before t-1 still has its form at t-3. Our own results matter for
 backfilled races: their files list the horse's latest runs as of the crawl,
@@ -162,7 +164,7 @@ def select_target_columns() -> list[Column]:
 
 
 def targets(all_race_files: DataFrame, races: DataFrame) -> DataFrame:
-  """Every UK/IRE runner at every snapshot, with its race's type and going."""
+  """Every runner in a modelled region at every snapshot, with its race's region, type and going."""
   race_columns = [
     col("race_summary.course_shortcode").alias("course_shortcode"),
     col("race_summary.distance").alias("race_distance"),
@@ -185,7 +187,8 @@ def targets(all_race_files: DataFrame, races: DataFrame) -> DataFrame:
     col("going_shortcode").alias("card_going_shortcode"),
   )
   df = df.join(race_info, "race_id")
-  df = df.where(col("country_code").isin(conv.UK_IRE_COUNTRY_CODES))
+  df = df.withColumn("region", conv.model_region(col("country_code")))
+  df = df.where(col("region").isNotNull())
   df = df.withColumn("race_code", conv.race_code(col("race_type")))
   going_shortcode = coalesce(conv.empty_to_null(col("snapshot_going_shortcode")), col("card_going_shortcode"))
   return df.withColumn("going_group", conv.going_group(going_shortcode))
@@ -215,12 +218,12 @@ KNOWN_RUN_COLUMNS = [
 
 
 def own_runs(runners: DataFrame, races: DataFrame, courses: DataFrame) -> DataFrame:
-  """Each run in a complete UK/IRE race we crawled, from its result: the
-  history a backfilled race needs, as its file's previous_results are the
-  horse's latest runs as of the crawl, mostly after the race."""
-  is_uk_ire = col("country_code").isin(conv.UK_IRE_COUNTRY_CODES)
+  """Each run in a complete race we crawled in a modelled region, from its
+  result: the history a backfilled race needs, as its file's previous_results
+  are the horse's latest runs as of the crawl, mostly after the race."""
+  is_modelled = conv.model_region(col("country_code")).isNotNull()
   is_complete = col("result_status") == "complete"
-  race_info = races.where(is_uk_ire & is_complete).select(
+  race_info = races.where(is_modelled & is_complete).select(
     "race_id",
     "course_id",
     col("race_type").alias("run_type"),
@@ -383,13 +386,15 @@ def horse_history(known: DataFrame) -> DataFrame:
 
 
 def ride_history(runners: DataFrame, races: DataFrame) -> DataFrame:
-  """Every ride in a complete UK/IRE race, for jockey and trainer win rates,
+  """Every ride in a complete race in a modelled region, for jockey and
+  trainer win rates (across regions: a jockey or trainer is the same one
+  abroad),
   and each horse's trainer, jockey and headgear at its last run (our own
   results: the source's listing of earlier runs has none of them). Headgear
   as sorted symbols, '' for none, so 'none' isn't skipped as NULL."""
-  is_uk_ire = col("country_code").isin(conv.UK_IRE_COUNTRY_CODES)
+  is_modelled = conv.model_region(col("country_code")).isNotNull()
   is_complete = col("result_status") == "complete"
-  complete_races = races.where(is_uk_ire & is_complete).select("race_id")
+  complete_races = races.where(is_modelled & is_complete).select("race_id")
 
   is_past_runner = (col("snapshot") == "past") & (col("status") == "RUNNER")
   is_win = coalesce((col("finish_position") == 1).cast("int"), lit(0))
@@ -460,14 +465,15 @@ def change_signals(jockey_win_rate: Column, trainer_win_rate: Column) -> dict[st
 
 
 def draw_history(runners: DataFrame, races: DataFrame) -> DataFrame:
-  """Each drawn runner in a complete UK/IRE flat race: where it was drawn
+  """Each drawn runner in a complete flat race in a modelled region (draw bias
+  is per course, so regions don't mix): where it was drawn
   (draw_x: -0.5 = lowest stall, +0.5 = highest) and how it finished (form
   score, 0 = won, 1 = last or didn't finish), with the sums a least-squares
   slope of form on draw needs. One row per race also carries race_start = 1."""
-  is_uk_ire = col("country_code").isin(conv.UK_IRE_COUNTRY_CODES)
+  is_modelled = conv.model_region(col("country_code")).isNotNull()
   is_complete = col("result_status") == "complete"
   is_flat = col("race_type") == "FLAT"
-  flat_races = races.where(is_uk_ire & is_complete & is_flat).select(
+  flat_races = races.where(is_modelled & is_complete & is_flat).select(
     "race_id",
     "course_id",
     "surface",
@@ -774,6 +780,7 @@ def select_runner_feature_columns() -> list[Column]:
     col("prize_level"),
     has_prize_change.alias("has_prize_change"),
     prize_drop.alias("prize_drop"),
+    col("region"),
   ]
 
 

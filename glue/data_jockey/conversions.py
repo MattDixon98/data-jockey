@@ -164,6 +164,12 @@ GOING_GROUPS = {
 
 # Courses' country short_name for Great Britain and Ireland.
 UK_IRE_COUNTRY_CODES = ["ENG", "Scot", "Wale", "Nort", "Eire"]
+# The regions runner_features covers, each modelled on its own: the live model
+# is UK_IRE; USA is a trial (21 Dec). Other countries have too few races.
+MODEL_REGIONS = {
+  "UK_IRE": UK_IRE_COUNTRY_CODES,
+  "USA": ["USA"],
+}
 # The last race-type word in a race name. Greedy `.*` makes it the last one, so
 # a sponsor's word earlier in the name doesn't count. "Flat Race" is how Irish
 # bumpers are named ("(Pro/Am) Flat Race"); flat-season races carry no type word.
@@ -493,6 +499,14 @@ def race_type(name: Column) -> Column:
     .when(is_nh_flat, lit("N_H_FLAT"))
     .otherwise(lit("FLAT"))
   )
+
+
+def model_region(country_code: Column) -> Column:
+  """UK_IRE, USA (MODEL_REGIONS) or NULL for a country we don't model."""
+  region = when(country_code.isNull(), lit(None))
+  for name, codes in MODEL_REGIONS.items():
+    region = region.when(country_code.isin(codes), lit(name))
+  return region.otherwise(lit(None))
 
 
 def race_code(race_type: Column) -> Column:

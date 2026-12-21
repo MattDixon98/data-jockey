@@ -566,6 +566,24 @@ def test_runner_features_prize_drop(request, fixture):
   assert features.where("prize_drop IS NULL").count() == 0
 
 
+def test_runner_features_regions(tables):
+  """UK/IRE and US races are in runner_features, each with its region;
+  French (and other) races aren't."""
+  features = tables["runner_features"]
+  regions = {r["race_id"]: r["region"] for r in features.select("race_id", "region").distinct().collect()}
+  assert regions[UK_RACE] == "UK_IRE"
+  assert regions[US_RACE] == "USA"
+  assert FR_RACE not in regions
+  assert features.where("region IS NULL").count() == 0
+
+
+def test_model_odds_only_price_the_live_region(tables):
+  """The promoted models are UK/IRE ones: the USA trial's rows aren't priced."""
+  priced = {r["race_id"] for r in tables["model_odds"].select("race_id").distinct().collect()}
+  assert UK_RACE in priced
+  assert US_RACE not in priced
+
+
 def test_runner_features_ratings_compare_within_race_type(snapshot_tables):
   # Fratas: rated 115 over hurdles; last ran on the flat (76), last hurdle 112.
   (row,) = _rows(snapshot_tables["runner_features"], race_id=SETTLED_RACE, snapshot="t-1", horse_id=1082171)
