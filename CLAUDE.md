@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Data Jockey is a UK/Irish horse racing data platform: TypeScript crawlers save raw
+Data Jockey is a UK/Irish (and US) horse racing data platform: TypeScript crawlers save raw
 JSON to S3, AWS Glue (PySpark) turns it into Iceberg tables, and a Django site will
 serve it. See README.md for the product overview and status.
 
@@ -53,6 +53,7 @@ pip install -r requirements-dev.txt     # numpy, scipy, pandas, boto3, pytest (n
 pytest                                  # synthetic-race tests (pytest.ini sets testpaths=tests, pythonpath=.)
 python scripts/train_local.py [out dir] # dry run on real data from Athena; writes JSON + report locally, publishes nothing
 python scripts/train_local.py --add "name=SQL" --drop name   # try an input change: baseline vs variant on the same weeks, ± SE
+python scripts/train_local.py --trial-region USA [--interact name]   # a region's own model vs pooled with UK/IRE, per region
 ./scripts/deploy.sh                     # sam deploy + build/upload the data_jockey_model wheel (needs the glue stack)
 aws glue start-job-run --job-name data-jockey-train-model --profile data-jockey --region eu-west-2
 aws s3 cp s3://data-jockey-clean-<account>/model/current.json -   # the weights in use
@@ -108,7 +109,7 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
    `glue_catalog`, database `data_jockey`, warehouse bucket `data-jockey-clean-<account>`.
    EventBridge Scheduler starts it daily at 07:00 Europe/London (`data-jockey-rebuild-clean-tables-daily`), as a Flex run (cheaper, may start late; one retry).
 4. **Serving snapshot** ([glue/data_jockey/serving.py](glue/data_jockey/serving.py)): the job's last step reads the
-   committed tables back, keeps the UK/IRE rows (`uk_ire_tables()`; no runner_features) and writes one SQLite file
+   committed tables back, keeps the modelled regions' rows (UK/IRE + USA, `site_tables()`; no runner_features) and writes one SQLite file
    (`write_sqlite()`: PK = `TABLE_KEYS`, dates as ISO text, booleans 0/1, arrays JSON, `snapshot_info.built_at`,
    `PRAGMA user_version` = `FORMAT_VERSION`) to `s3://data-jockey-clean-<account>/serving/data_jockey.sqlite3`.
    `run_local.py` writes the same file locally.
@@ -177,9 +178,11 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
   converted one e.g. `odds` + `odds_decimal`, month partitioning on fact tables, `country_code`
   for the UK/IE filter, only `result_status='complete'` has trustworthy positions).
 
-`model_odds` is priced from the promoted model JSONs (`data_jockey/models.py`, `build/model_odds.py`): each
-race uses the newest model trained only on earlier races; the job reads them from `--model_location`, and if
-that fails it still writes every other table and fails at the end.
+`model_odds` is priced from the promoted model JSONs (`data_jockey/models.py`, `build/model_odds.py`): one model
+per region (`runner_features.region`: UK_IRE, USA; a JSON's `region`, none = UK_IRE), each region's runners by
+its own models only, each race by the newest one trained only on earlier races; the job reads each region's
+folder under `--model_location` (`models.MODEL_FOLDERS`: UK_IRE at the top, `usa/`), and if that fails it still
+writes every other table and fails at the end. The blend and the scorecard/calibration are UK_IRE only.
 `model_value` puts our probability next to the market's (SP for past rows, the forecast for t-1/today; margin
 removed with Shin's method, `conversions.shin_z`) with the undervalued flag, decided on `blended_prob` when
 `model/blend.json` exists (softmax of a x ln(ours) + b x ln(market) per market; fitted and published or removed
@@ -208,9 +211,11 @@ the softmax of its runners' scores. `data_jockey_model/`: `inputs.py` (inputs as
 `pipeline.py` (warm-up, train/validate/test split by date, L2 choice, promotion, report), `aws/` (the
 only AWS code), `run.py` (wires a run). Glue Python shell job `data-jockey-train-model`, monthly on the 1st
 at 05:30, plus weekly on Sundays at 05:00 until 1 Apr 2027 (a second schedule with an `EndDate`: it stops by
-itself, leaving monthly); both before the 07:00 rebuild, which loads the models, so a new one is live that morning; writes `model/versions/<date>.json|.md` and copies to `model/current.json` unless the current model's
+itself, leaving monthly); both before the 07:00 rebuild, which loads the models, so a new one is live that morning. One model
+per region (`run.REGIONS`; a separate US model beat one pooled with UK/IRE, `train_local.py --trial-region`), each
+in its own folder (UK_IRE `model/`, USA `model/usa/`): writes `versions/<date>.json|.md` and copies to `current.json` unless the current model's
 inputs, refitted on the same split (not its stored weights, which may have seen the test weeks), score better on
-the 12 test weeks (`pipeline.compare_on`, also behind `train_local.py --add/--drop`; same inputs = promote). Keep it **Python 3.9-compatible** (`from __future__ import annotations`).
+the test weeks (12 for UK_IRE, 6 for the USA until it has the history) (`pipeline.compare_on`, also behind `train_local.py --add/--drop`; same inputs = promote). Keep it **Python 3.9-compatible** (`from __future__ import annotations`).
 Features update daily in the rebuild; training only refreshes the weights.
 
 ### APIs (backend/api)
