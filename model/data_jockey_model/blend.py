@@ -13,8 +13,9 @@ way in proportion. The flag is then decided from the blended probability
 (glue build/model_value.py), so big disagreements, which are mostly our
 mistakes, only count as far as they have earned it.
 
-Fitted per market on the races our models priced out of sample
-(model_value, in_sample = false), with the same two views as the scorecard:
+Fitted per market on the UK/IRE races our models priced out of sample
+(model_value, in_sample = false; the rebuild applies it to UK/IRE only), with
+the same two views as the scorecard:
 "forecast" = the race-morning row (today, else t-1) against the forecast
 price, which is what the site flags on; "SP" = after the race, against SP.
 
@@ -45,7 +46,7 @@ def blend_query(database: str) -> str:
 WITH value AS (
   SELECT *
   FROM {database}.model_value
-  WHERE NOT in_sample AND won IS NOT NULL
+  WHERE NOT in_sample AND won IS NOT NULL AND region = 'UK_IRE'
 ),
 pre_race AS (
   SELECT

@@ -1,0 +1,99 @@
+"""run(): one model per region, each in its own S3 folder, with Athena and S3
+faked (the queries answered with synthetic races)."""
+
+import json
+
+import pandas as pd
+import pytest
+
+from conftest import TRUE_WEIGHTS, make_rows
+from data_jockey_model import run as running
+from data_jockey_model.data import input_aliases
+
+BLEND_COLUMNS = ["market", "race_id", "ride_id", "race_date", "model_prob", "market_prob", "won"]
+
+
+class FakeS3:
+  def __init__(self, documents=None):
+    self.documents = dict(documents or {})
+    self.deleted = []
+
+  def read_json(self, s3, bucket, key):
+    return self.documents.get(key)
+
+  def write_text(self, s3, bucket, key, text, content_type):
+    self.documents[key] = json.loads(text) if key.endswith(".json") else text
+
+  def delete(self, s3, bucket, key):
+    self.deleted.append(key)
+
+
+@pytest.fixture
+def fake(monkeypatch, small_inputs):
+  s3 = FakeS3()
+  failing = set()
+
+  def query(athena, s3_client, sql, output):
+    if "model_value" in sql:
+      if "blend" in failing:
+        raise RuntimeError("COLUMN_NOT_FOUND: region")
+      return pd.DataFrame(columns=BLEND_COLUMNS)
+    region = "USA" if "IN ('USA')" in sql else "UK_IRE"
+    if region in failing:
+      raise RuntimeError(f"{region} query failed")
+    rows = make_rows(small_inputs, TRUE_WEIGHTS, input_aliases(small_inputs), seed=2)
+    rows["region"] = region
+    return rows
+
+  monkeypatch.setattr(running, "INPUTS", small_inputs)
+  monkeypatch.setattr(running, "query", query)
+  monkeypatch.setattr(running, "read_json", s3.read_json)
+  monkeypatch.setattr(running, "write_text", s3.write_text)
+  monkeypatch.setattr(running, "delete", s3.delete)
+  s3.failing = failing
+  return s3
+
+
+def _run():
+  return running.run(None, None, "bucket", "data_jockey", "s3://bucket/tmp/")
+
+
+def test_each_region_is_published_in_its_own_folder(fake):
+  results = _run()
+  assert set(results) == {"UK_IRE", "USA"}
+  uk = fake.documents["model/current.json"]
+  usa = fake.documents["model/usa/current.json"]
+  assert uk["region"] == "UK_IRE" and usa["region"] == "USA"
+  assert uk["version"] == usa["version"]
+  assert f"model/usa/promoted/{usa['version']}.json" in fake.documents
+  # The test window is each region's own.
+  assert pd.Timestamp(usa["test"]["to"]) - pd.Timestamp(usa["test"]["from"]) == pd.Timedelta(days=41)
+  assert pd.Timestamp(uk["test"]["to"]) - pd.Timestamp(uk["test"]["from"]) == pd.Timedelta(days=83)
+  # The blend is UK_IRE's only: in its report, removed (too few races) at the top.
+  assert "## Blend" in fake.documents[f"model/versions/{uk['version']}.md"]
+  assert "## Blend" not in fake.documents[f"model/usa/versions/{usa['version']}.md"]
+  assert fake.deleted == ["model/blend.json"]
+
+
+def test_a_failing_region_does_not_stop_the_others(fake):
+  fake.failing.add("USA")
+  with pytest.raises(RuntimeError, match="Training failed for USA"):
+    _run()
+  assert "model/current.json" in fake.documents
+  assert "model/usa/current.json" not in fake.documents
+
+
+def test_a_current_model_from_another_region_is_refused(fake, small_inputs):
+  fake.documents["model/usa/current.json"] = {"region": "UK_IRE", "inputs": []}
+  with pytest.raises(RuntimeError, match="USA"):
+    _run()
+  assert "model/current.json" in fake.documents
+
+
+def test_a_failing_blend_does_not_stop_the_models(fake):
+  fake.failing.add("blend")
+  with pytest.raises(RuntimeError, match="Training failed for blend"):
+    _run()
+  assert "model/current.json" in fake.documents
+  assert "model/usa/current.json" in fake.documents
+  assert fake.deleted == []

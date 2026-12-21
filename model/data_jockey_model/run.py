@@ -1,20 +1,26 @@
 """A full training run against AWS: query, train, then publish (or save
 locally for a dry run).
 
-S3 layout under the clean bucket (`model_prefix`, default model/):
+Each region (REGIONS, runner_features.region) has its own model, trained,
+tested and promoted on its own races. S3 layout under the clean bucket
+(`model_prefix`, default model/), per region folder (UK_IRE at the top, where
+it has always been; USA in usa/):
   current.json                  the latest promoted weights
   promoted/<YYYY-MM-DD>.json    every promoted model, kept: the daily rebuild prices
                                 each race with the newest one trained before it
   versions/<YYYY-MM-DD>.json    every candidate, promoted or not
-  versions/<YYYY-MM-DD>.md      its report (with the blend's section)
+  versions/<YYYY-MM-DD>.md      its report (UK_IRE's with the blend's section)
+and, UK_IRE only, at the top:
   blend.json                    the blend (blend.py), only while one is adopted: the
                                 rebuild flags on the blended probability when it's there
   blend/<YYYY-MM-DD>.json       every adopted blend, kept
+The rebuild reads the same folders (glue data_jockey/models.py MODEL_FOLDERS).
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -24,68 +30,103 @@ from data_jockey_model import pipeline
 from data_jockey_model.aws.athena import query
 from data_jockey_model.aws.s3 import delete, read_json, write_text
 from data_jockey_model.data import input_aliases, training_query
-from data_jockey_model.inputs import INPUTS
+from data_jockey_model.inputs import INPUTS, with_region_interactions
 
 CURRENT = "current.json"
 BLEND = "blend.json"
 
 
-def run(
+@dataclass(frozen=True)
+class RegionSetup:
+  region: str
+  folder: str  # under model_prefix
+  test_days: int
+
+
+# Trained on its own each (21 Dec, train_local.py --trial-region: a separate US
+# model beat one pooled with UK/IRE by 0.023 per race). UK_IRE first: the blend
+# goes with it, and a later region failing can't hold it back.
+REGIONS = [
+  RegionSetup("UK_IRE", "", pipeline.TEST_DAYS),
+  # US data starts Aug 2026: six test weeks leave it two months to learn from.
+  # Twelve, like UK_IRE, once it has the history (~mid-2027).
+  RegionSetup("USA", "usa/", 42),
+]
+
+
+def model_inputs(model: dict | None) -> dict[str, str]:
+  """A model's inputs (name -> SQL); none for no model."""
+  if model is None:
+    return {}
+  return {item["name"]: item["sql"] for item in model["inputs"]}
+
+
+def train_region(
   athena,
   s3,
   bucket: str,
   database: str,
   athena_output: str,
-  model_prefix: str = "model/",
-  local_dir: str | None = None,
+  model_prefix: str,
+  setup: RegionSetup,
+  version: str,
+  created_at: str,
 ) -> pipeline.TrainingResult:
-  """Train a candidate and compare it with the current model.
+  """A candidate for one region, compared with that region's current model
+  (refitted on the same split; none on the region's first run)."""
+  folder = f"{model_prefix}{setup.folder}"
+  current = read_json(s3, bucket, f"{folder}{CURRENT}")
+  # Models from before regions have none: they're UK_IRE.
+  if current is not None and current.get("region", "UK_IRE") != setup.region:
+    raise ValueError(f"{folder}{CURRENT} is a {current['region']} model, expected {setup.region}")
+  # The current model's inputs too, so both are scored on the same races.
+  aliases = input_aliases(INPUTS, model_inputs(current))
 
-  Publishes to S3 (and promotes it to current.json if it wins) unless
-  `local_dir` is given, in which case the JSON and report are only written
-  there: a dry run that never changes what the rebuild scores with."""
-  now = datetime.now(ZoneInfo("Europe/London"))
-  version = f"{now:%Y-%m-%d}"
+  sql = training_query(database, aliases, regions=(setup.region,))
+  rows = query(athena, s3, sql, athena_output)
+  print(f"{setup.region} training rows: {len(rows):,}")
+  return pipeline.train(rows, INPUTS, aliases, current, version, created_at, setup.region, setup.test_days)
 
-  current = read_json(s3, bucket, f"{model_prefix}{CURRENT}")
-  # The current model's inputs (name -> SQL), so the query fetches them too
-  # and both models can be scored on the same races. Empty on the first run.
-  current_inputs = {}
-  if current is not None:
-    for item in current["inputs"]:
-      current_inputs[item["name"]] = item["sql"]
 
-  aliases = input_aliases(INPUTS, current_inputs)
-
-  rows = query(athena, s3, training_query(database, aliases), athena_output)
-  print(f"Training rows: {len(rows):,}")
-
-  created_at = now.isoformat(timespec="seconds")
-  result = pipeline.train(rows, INPUTS, aliases, current, version, created_at)
+def publish_model(s3, bucket: str, folder: str, version: str, result: pipeline.TrainingResult, report: str) -> None:
   model_json = json.dumps(result.model, indent=2) + "\n"
+  write_text(s3, bucket, f"{folder}versions/{version}.json", model_json, "application/json")
+  write_text(s3, bucket, f"{folder}versions/{version}.md", report, "text/markdown")
+  if result.promote:
+    write_text(s3, bucket, f"{folder}promoted/{version}.json", model_json, "application/json")
+    write_text(s3, bucket, f"{folder}{CURRENT}", model_json, "application/json")
+  print(f"Published {version} to s3://{bucket}/{folder}versions/ (promoted: {result.promote})")
 
-  # The blend learns from the races our earlier models priced out of sample.
+
+def save_locally(out: Path, version: str, result: pipeline.TrainingResult, report: str) -> None:
+  out.mkdir(parents=True, exist_ok=True)
+  (out / f"{version}.json").write_text(json.dumps(result.model, indent=2) + "\n")
+  (out / f"{version}.md").write_text(report)
+  print(f"Dry run: wrote {out / version}.json/.md (nothing published)")
+
+
+def train_blend(
+  athena,
+  s3,
+  bucket: str,
+  database: str,
+  athena_output: str,
+  model_prefix: str,
+  version: str,
+  created_at: str,
+  local_dir: str | None,
+) -> blending.BlendResult:
+  """The blend learns from the UK/IRE races our earlier models priced out of
+  sample; published (or removed) unless it's a dry run."""
   blend_rows = query(athena, s3, blending.blend_query(database), athena_output)
   blend = blending.train_blend(blend_rows, version, created_at)
-  report = result.report + "\n" + blend.report
-  print(report)
 
   if local_dir is not None:
-    out = Path(local_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / f"{version}.json").write_text(model_json)
-    (out / f"{version}.md").write_text(report)
     if blend.blend is not None:
+      out = Path(local_dir)
+      out.mkdir(parents=True, exist_ok=True)
       (out / f"blend-{version}.json").write_text(json.dumps(blend.blend, indent=2) + "\n")
-    print(f"Dry run: wrote {out / version}.json/.md (nothing published)")
-    return result
-
-  write_text(s3, bucket, f"{model_prefix}versions/{version}.json", model_json, "application/json")
-  write_text(s3, bucket, f"{model_prefix}versions/{version}.md", report, "text/markdown")
-  if result.promote:
-    write_text(s3, bucket, f"{model_prefix}promoted/{version}.json", model_json, "application/json")
-    write_text(s3, bucket, f"{model_prefix}{CURRENT}", model_json, "application/json")
-  print(f"Published {version} to s3://{bucket}/{model_prefix}versions/ (promoted: {result.promote})")
+    return blend
 
   if blend.blend is not None:
     blend_json = json.dumps(blend.blend, indent=2) + "\n"
@@ -96,7 +137,56 @@ def run(
     # A blend that no longer beats the market shouldn't keep deciding the flags.
     delete(s3, bucket, f"{model_prefix}{BLEND}")
     print("No blend adopted: blend.json removed (flags use our probability)")
-  return result
+  return blend
+
+
+def run(
+  athena,
+  s3,
+  bucket: str,
+  database: str,
+  athena_output: str,
+  model_prefix: str = "model/",
+  local_dir: str | None = None,
+) -> dict[str, pipeline.TrainingResult]:
+  """Train a candidate per region and compare each with its current model.
+
+  Publishes to S3 (and promotes a winner to its region's current.json) unless
+  `local_dir` is given, in which case the JSON and reports are only written
+  there: a dry run that never changes what the rebuild scores with. A region
+  or the blend failing doesn't stop the rest; the run then fails at the end."""
+  now = datetime.now(ZoneInfo("Europe/London"))
+  version = f"{now:%Y-%m-%d}"
+  created_at = now.isoformat(timespec="seconds")
+
+  results = {}
+  failures = {}
+  for setup in REGIONS:
+    try:
+      result = train_region(athena, s3, bucket, database, athena_output, model_prefix, setup, version, created_at)
+    except Exception as error:  # reported, and raised at the end
+      print(f"{setup.region} failed: {error!r}")
+      failures[setup.region] = error
+      continue
+    results[setup.region] = result
+
+    report = result.report
+    if setup.region == "UK_IRE":
+      try:
+        blend = train_blend(athena, s3, bucket, database, athena_output, model_prefix, version, created_at, local_dir)
+        report = report + "\n" + blend.report
+      except Exception as error:  # the model still publishes; blend.json is left as it was
+        print(f"Blend failed: {error!r}")
+        failures["blend"] = error
+    print(report)
+    if local_dir is not None:
+      save_locally(Path(local_dir) / setup.folder, version, result, report)
+    else:
+      publish_model(s3, bucket, f"{model_prefix}{setup.folder}", version, result, report)
+
+  if failures:
+    raise RuntimeError(f"Training failed for {', '.join(failures)} (everything else was published): {failures}")
+  return results
 
 
 def changed_inputs(base: dict[str, str], add: dict[str, str], drop: list[str]) -> dict[str, str]:
@@ -134,3 +224,33 @@ def compare_inputs(
   path.write_text(report)
   print(f"Wrote {path} (nothing published)")
   return comparison
+
+
+def region_trial(
+  athena,
+  s3,
+  database: str,
+  athena_output: str,
+  region: str,
+  interactions: list[str],
+  test_days: int,
+  local_dir: str,
+) -> list[pipeline.RegionResult]:
+  """Local only: UK/IRE and `region`, each with its own model, against one
+  pooled model with `region` interactions for `interactions`. Writes a
+  report; publishes nothing."""
+  pooled_inputs = with_region_interactions(INPUTS, interactions, region)
+  aliases = input_aliases(INPUTS, pooled_inputs)
+  sql = training_query(database, aliases, regions=("UK_IRE", region))
+  rows = query(athena, s3, sql, athena_output)
+  print(f"Training rows: {len(rows):,}")
+
+  results, _, report = pipeline.region_trial(rows, INPUTS, pooled_inputs, aliases, test_days)
+  print(report)
+  out = Path(local_dir)
+  out.mkdir(parents=True, exist_ok=True)
+  now = datetime.now(ZoneInfo("Europe/London"))
+  path = out / f"regions-{region.lower()}-{now:%Y-%m-%d-%H%M%S}.md"
+  path.write_text(report)
+  print(f"Wrote {path} (nothing published)")
+  return results

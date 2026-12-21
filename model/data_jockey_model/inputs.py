@@ -108,3 +108,26 @@ INPUTS: dict[str, str] = {
   "sp_x_handicap": f"ln(recent_sp_prob) * {HANDICAP}",
   "trainer_x_handicap": f"trainer_win_rate * {HANDICAP}",
 }
+
+
+# Inputs the US might weigh differently (train_local.py --trial-region): its
+# ratings are on an unknown scale and handicaps are rare there.
+RATING_INPUTS = [
+  "rating_diff",
+  "is_unrated",
+  "rating_change",
+  "rating_diff_x_handicap",
+  "rating_diff_x_rated_share",
+]
+
+
+def with_region_interactions(inputs: dict[str, str], names: list[str], region: str) -> dict[str, str]:
+  """`inputs` plus, for each name, the input times a flag for `region`: a
+  pooled model's extra slope for that region. A plain region flag would be
+  useless (the same for every runner in a race, so it cancels)."""
+  unknown = [name for name in names if name not in inputs]
+  if unknown:
+    raise ValueError(f"unknown inputs: {', '.join(unknown)}")
+  in_region = flag(f"region = '{region}'")
+  interactions = {f"{name}_x_{region.lower()}": f"({inputs[name]}) * {in_region}" for name in names}
+  return {**inputs, **interactions}
