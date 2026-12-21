@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import { useMeetings, useUndervalued } from "../api";
-import { ChanceBadge, isOurFavourite, OurOdds, RaceLink, Status, ValueBadge } from "../components";
-import { addDays, longDate, ordinal, raceTypeLabel, todayUk } from "../format";
+import { useMeetings, useScorecardTotals, useUndervalued } from "../api";
+import { ChanceBadge, isOurFavourite, OurOdds, RaceLink, STRONG_CHANCE, Status, ValueBadge } from "../components";
+import { addDays, longDate, ordinal, raceTypeLabel, signedPercent, todayUk } from "../format";
 import { usePageMeta } from "../meta";
 import { Odds } from "../odds";
 import { type SortKeys, useSortable } from "../sort";
-import type { Meeting, Pick } from "../types";
+import type { Meeting, Pick, Race, Runner } from "../types";
 
 const PAGE_SIZE = 10;
 
@@ -25,6 +25,26 @@ const PICK_SORT: SortKeys<Pick> = {
 
 /** Undervalued and our favourite: the horse we rate most likely to win its race. */
 const isOurPick = (pick: Pick): boolean => isOurFavourite(pick);
+
+/** How our model has done against the market so far: the return from backing our
+ * top pick in every race at SP, minus the market favourite's, as the site showed
+ * them on race morning (site_pick), all races. Nothing until the track record loads. */
+function VersusMarket() {
+  const query = useScorecardTotals("site_pick");
+  const row = query.data?.find((total) => total.race_group === "all");
+  if (row?.top_pick_roi_model == null || row.top_pick_roi_market == null) return null;
+  const difference = row.top_pick_roi_model - row.top_pick_roi_market;
+  const title = `Backing our top pick in every race at SP: ${signedPercent(row.top_pick_roi_model)}; the market favourite: ${signedPercent(row.top_pick_roi_market)} (${row.races} races).`;
+  return (
+    <>
+      So far, our model performs <strong>{signedPercent(difference)}</strong>{" "}
+      <Link to="/scorecard" title={title}>
+        against the market
+      </Link>
+      .
+    </>
+  );
+}
 
 interface PicksTableProps {
   date: string;
@@ -54,7 +74,7 @@ function PicksTable({ date, title, description, empty, include }: PicksTableProp
         {title} <span className="tag">experimental</span>
       </h2>
       <p className="muted small">
-        {description} So far these <Link to="/scorecard">haven't beaten the market</Link>.
+        {description} <VersusMarket />
       </p>
       <Status query={query}>
         {picks.length ? (
@@ -110,6 +130,80 @@ function PicksTable({ date, title, description, empty, include }: PicksTableProp
           </div>
         )}
       </Status>
+    </section>
+  );
+}
+
+/** Crawls made before the market prices a race. */
+const EARLY_SNAPSHOTS = ["t-2", "t-3"];
+
+/** A runner with its race, built from the day's meetings. */
+interface Contender {
+  runner: Runner;
+  race: Race;
+  course: string;
+}
+
+const CONTENDER_SORT: SortKeys<Contender> = {
+  race: (row) => row.race.race_time,
+  horse: (row) => row.runner.horse.name,
+  chance: (row) => row.runner.model_odds?.model_prob,
+};
+
+/** Days 2 and 3 ahead have no market prices yet, so nothing can be undervalued:
+ * the top picks there are the runners we rate STRONG_CHANCE or more to win,
+ * most likely first. Built from the day's meetings (already loaded). */
+function StrongChanceTable({ meetings }: { meetings: Meeting[] }) {
+  const contenders = meetings
+    .flatMap((meeting) =>
+      meeting.races.flatMap((race) =>
+        race.runners.map((runner) => ({ runner, race, course: meeting.course?.name ?? "" })),
+      ),
+    )
+    .filter(({ runner }) => runner.status === "RUNNER" && (runner.model_odds?.model_prob ?? 0) >= STRONG_CHANCE)
+    .sort((a, b) => (b.runner.model_odds?.model_prob ?? 0) - (a.runner.model_odds?.model_prob ?? 0));
+  const { rows, header } = useSortable(contenders, CONTENDER_SORT);
+
+  return (
+    <section className="panel">
+      <h2>
+        Our Top Picks <span className="tag">experimental</span>
+      </h2>
+      <p className="muted small">
+        Horses we rate {STRONG_CHANCE * 100}% or more to win. The market hasn't priced these races yet, so they aren't value picks. Odds are normally realsed the day before jump.
+      </p>
+      {rows.length ? (
+        <table>
+          <thead>
+            <tr>
+              {header("race", "Race")}
+              {header("horse", "Horse")}
+              {header("chance", "Chance")}
+              <th className="num">Ours</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ runner, race, course }) => (
+              <tr key={runner.ride_id}>
+                <td>
+                  <RaceLink id={race.race_id}>
+                    {race.race_time} {course}
+                  </RaceLink>
+                </td>
+                <td>{runner.horse.name}</td>
+                <td>
+                  <ChanceBadge runner={runner} />
+                </td>
+                <td className="num">
+                  <OurOdds runner={runner} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p>No horse we rate {STRONG_CHANCE * 100}% or more to win on this day.</p>
+      )}
     </section>
   );
 }
@@ -171,6 +265,10 @@ export default function Home() {
   usePageMeta(params.has("date") ? `Racing on ${longDate(date)}` : null);
   // Changing day drops the course filter: that course may not race on the new day.
   const go = (to: string) => setParams(to === today ? {} : { date: to });
+  // Races crawled 2 or 3 days ahead (t-2, t-3) have no market prices yet, so
+  // nothing can be undervalued: their top picks are our strongest chances instead.
+  const races = (meetings.data ?? []).flatMap((meeting) => meeting.races);
+  const beforeMarket = races.length > 0 && races.every((race) => EARLY_SNAPSHOTS.includes(race.snapshot));
 
   // One course at a time. The choice lives in the URL (?course=Ascot) so it
   // survives a refresh and the back button; with none chosen, or one not racing
@@ -200,15 +298,19 @@ export default function Home() {
           </button>
         </div>
       </div>
-      {/* Keyed by date so a new day starts back on page 1. */}
-      <PicksTable
-        key={`picks-${date}`}
-        date={date}
-        title="Our Top Picks"
-        description="Undervalued horses we also rate most likely to win their race."
-        empty="No picks on this day."
-        include={isOurPick}
-      />
+      {beforeMarket ? (
+        <StrongChanceTable key={`chance-${date}`} meetings={meetings.data ?? []} />
+      ) : (
+        // Keyed by date so a new day starts back on page 1.
+        <PicksTable
+          key={`picks-${date}`}
+          date={date}
+          title="Our Top Picks"
+          description="Undervalued horses we also rate most likely to win their race."
+          empty="No picks on this day."
+          include={isOurPick}
+        />
+      )}
       <Status query={meetings}>
         {meetings.data?.length ? (
           <>
