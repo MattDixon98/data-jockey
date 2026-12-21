@@ -5,7 +5,7 @@ export interface Ref {
 }
 
 export interface CourseRef extends Ref {
-  /** ENG, Scot, Wale, Nort or Eire. */
+  /** ENG, Scot, Wale, Nort, Eire or USA. */
   country_code: string | null;
 }
 

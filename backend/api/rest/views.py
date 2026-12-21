@@ -172,7 +172,7 @@ class UndervaluedView(ListView):
 
 
 class CourseListView(ListView):
-  """Every UK/IRE course, by name."""
+  """Every UK, Irish and US course, by name."""
   serializer_class = serializers.CourseSerializer
   pagination_class = None
 
@@ -280,7 +280,7 @@ ROOT_LINKS = [
 
 
 class ApiRootView(APIView):
-  """Data Jockey's REST API: UK/IRE racing, our win odds and the track record.
+  """Data Jockey's REST API: UK, Irish and US racing, our win odds and the track record.
   Read-only. OpenAPI docs at /api/v1/docs/."""
 
   @extend_schema(exclude=True)

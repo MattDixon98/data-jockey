@@ -9,7 +9,7 @@ import { RoiChart, lastYear, roiByDay } from "../roi";
 
 export default function Scorecard() {
   const query = useScorecard();
-  usePageMeta("Track record", "How Data Jockey's win odds have done against the starting price on races the model wasn't trained on.");
+  usePageMeta("Track record", "How Data Jockey's win odds have done against the starting price on UK and Irish races the model wasn't trained on.");
   const rows = (query.data ?? []).filter(
     (row) => row.period_type === "all" && row.view === "after_race" && row.race_group === "all",
   );
@@ -19,8 +19,9 @@ export default function Scorecard() {
     <>
       <h1>Track record</h1>
       <p className="muted">
-        How our win odds have done on races they weren't trained on, judged against the starting price. Lower
-        log-loss is better; the market is the bar to beat.
+        How our win odds have done on UK and Irish races they weren't trained on, judged against the starting
+        price. Lower log-loss is better; the market is the bar to beat. US races have their own, newer model,
+        not graded here yet.
       </p>
       <Status query={query}>
         {row ? (

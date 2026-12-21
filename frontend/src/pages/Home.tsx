@@ -330,7 +330,7 @@ export default function Home() {
             ))}
           </>
         ) : (
-          <p>No UK or Irish racing on this day.</p>
+          <p>No UK, Irish or US racing on this day.</p>
         )}
       </Status>
     </>
