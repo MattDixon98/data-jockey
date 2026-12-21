@@ -31,9 +31,10 @@
     file_server
   }
 
-  # robots.txt and sitemap.xml come from Django: the sitemap lists every race in the
-  # snapshot, and both use the domain the request came in on.
-  @django path /api/* /graphql* /robots.txt /sitemap.xml
+  # robots.txt and the sitemaps come from Django: the sitemap index (sitemap.xml) and
+  # its sections (sitemap-pages.xml, sitemap-races.xml) list every race in the
+  # snapshot, and all use the domain the request came in on.
+  @django path /api/* /graphql* /robots.txt /sitemap.xml /sitemap-*.xml
   handle @django {
     reverse_proxy web:8000
   }

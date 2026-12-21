@@ -11,9 +11,24 @@ class SearchEngineTests(SnapshotTestCase):
     self.assertIn("Sitemap: http://testserver/sitemap.xml", body)
     self.assertNotIn("Disallow", body)
 
-  def test_sitemap_lists_the_pages_and_every_race(self):
+  def test_sitemap_xml_is_an_index_of_the_sections(self):
     response = self.client.get("/sitemap.xml")
     self.assertEqual(response.status_code, 200)
     body = response.content.decode()
-    for path in ["/", "/scorecard", f"/races/{TODAY_RACE}", f"/races/{PAST_RACE}"]:
-      self.assertIn(f"<loc>http://testserver{path}</loc>", body)
+    self.assertIn("<sitemapindex", body)
+    for section in ["pages", "races"]:
+      self.assertIn(
+        f"<sitemap><loc>http://testserver/sitemap-{section}.xml</loc></sitemap>",
+        body,
+      )
+
+  def test_sitemap_sections_list_the_pages_and_every_race(self):
+    pages = self.client.get("/sitemap-pages.xml").content.decode()
+    races = self.client.get("/sitemap-races.xml").content.decode()
+    for path in ["/", "/scorecard"]:
+      self.assertIn(f"<loc>http://testserver{path}</loc>", pages)
+    for race_id in [TODAY_RACE, PAST_RACE]:
+      self.assertIn(f"<loc>http://testserver/races/{race_id}</loc>", races)
+
+  def test_unknown_sitemap_section_is_a_404(self):
+    self.assertEqual(self.client.get("/sitemap-nope.xml").status_code, 404)
