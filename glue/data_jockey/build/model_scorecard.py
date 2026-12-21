@@ -63,6 +63,7 @@ from pyspark.sql.functions import rank as spark_rank
 from pyspark.sql.functions import sqrt as spark_sqrt
 from pyspark.sql.functions import sum as spark_sum
 
+from data_jockey import conversions as conv
 from data_jockey.build.model_value import with_market_probabilities
 
 # Probability bands for model_calibration (lower bound inclusive).
@@ -142,10 +143,10 @@ def graded_view_rows(value: DataFrame, races: DataFrame, odds_history: DataFrame
   by_market = Window.partitionBy("view", "race_id").orderBy(col("market_prob").desc())
   race_type = races.select("race_id", "race_type")
   df = df.join(race_type, "race_id", "left")
-  is_flat = col("race_type") == "FLAT"
+  race_code = conv.race_code(col("race_type"))
   race_group = (
-    when(is_flat, lit("flat"))
-    .when(col("race_type").isNotNull(), lit("jumps"))
+    when(race_code == "FLAT", lit("flat"))
+    .when(race_code == "JUMPS", lit("jumps"))
     .otherwise(lit("unknown"))
   )
   return (

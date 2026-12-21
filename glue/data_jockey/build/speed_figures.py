@@ -169,7 +169,8 @@ def timed_races(races: DataFrame) -> DataFrame:
   seconds_per_furlong = col("winning_time_seconds") / furlongs()
   is_complete = (col("result_status") == "complete") & (col("snapshot") == "past")
   is_plausible = seconds_per_furlong.between(MIN_SECONDS_PER_FURLONG, MAX_SECONDS_PER_FURLONG)
-  has_keys = col("course_id").isNotNull() & col("surface").isNotNull() & col("race_type").isNotNull()
+  is_galloping = conv.race_code(col("race_type")).isNotNull()  # not trotting
+  has_keys = col("course_id").isNotNull() & col("surface").isNotNull() & is_galloping
   return races.where(is_complete & is_plausible & has_keys & (col("distance_yards") > 0)).select(
     *STANDARD_KEYS,
     "race_date",
