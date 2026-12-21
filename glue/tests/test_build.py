@@ -155,18 +155,16 @@ def test_race_type_matches_source_run_type(request, fixture):
   must agree with it."""
   built = request.getfixturevalue(fixture)
   run_types = built["horse_form"].select("race_id", "run_type").distinct()
-  uk_ire = col("country_code").isin(conversions.UK_IRE_COUNTRY_CODES)
-  races = built["races"].where(uk_ire)
-  checked = races.join(run_types, "race_id").where("run_type IS NOT NULL").collect()
+  checked = built["races"].join(run_types, "race_id").where("run_type IS NOT NULL").collect()
   assert checked
   for race in checked:
     assert race["race_type"] == race["run_type"], race["name"]
 
 
-def test_race_type_null_outside_uk_ire(tables):
-  for race_id in (FR_RACE, US_RACE):
-    (race,) = _rows(tables["races"], race_id=race_id)
-    assert race["race_type"] is None
+@pytest.mark.parametrize("race_id, expected", [(FR_RACE, "TROT"), (US_RACE, "FLAT")])
+def test_race_type_abroad(tables, race_id, expected):
+  (race,) = _rows(tables["races"], race_id=race_id)
+  assert race["race_type"] == expected
 
 
 def test_dimension_names(tables):

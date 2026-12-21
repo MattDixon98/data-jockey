@@ -77,8 +77,8 @@ def races(racecards: DataFrame, races_raw: DataFrame, all_race_files: DataFrame)
   df = latest(df, ["race_id"], [col("race_date").desc()])
   df = df.join(race_morning_forecasts(all_race_files), "race_id", "left")
 
-  # The racecard adds course, country (needed for race_type), going shortcode, surface and verdict.
+  # The racecard adds course, country, going shortcode, surface and verdict.
   df = df.join(card_races(racecards), "race_id", "left")
   df = df.withColumn("surface", coalesce("race_surface", "card_surface"))
-  df = df.withColumn("race_type", conv.race_type(col("name"), col("country_code")))
+  df = df.withColumn("race_type", conv.race_type(col("name")))
   return df.withColumn("verdict", conv.strip_html(col("card_verdict")))

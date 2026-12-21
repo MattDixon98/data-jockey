@@ -80,7 +80,7 @@ TABLES: dict[str, str] = {
           betting_forecast        STRING  COMMENT 'Race-morning forecast line, from the latest pre-race crawl; NULL if never crawled before the race',
           verdict                 STRING  COMMENT 'Racecard verdict, HTML stripped',
           snapshot                STRING  COMMENT 'Crawl the row is from: past, today, t-1, t-2 or t-3',
-          race_type               STRING  COMMENT 'FLAT, HURDLE, CHASE or N_H_FLAT, from the race name; NULL outside UK/IRE',
+          race_type               STRING  COMMENT 'FLAT, HURDLE, CHASE, N_H_FLAT or TROT (French trotting), from the race name',
           standard_time_seconds   DOUBLE  COMMENT 'Median winning time over this course, surface, race type and distance in earlier months; NULL with under 10 races',
           going_allowance         DOUBLE  COMMENT 'Seconds per furlong the meeting ran slower than standard (< 0 = faster), median of its races; NULL with under 3 or a time 20%+ off standard'
       ) USING iceberg

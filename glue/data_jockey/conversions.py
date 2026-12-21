@@ -161,6 +161,9 @@ UK_IRE_COUNTRY_CODES = ["ENG", "Scot", "Wale", "Nort", "Eire"]
 # a sponsor's word earlier in the name doesn't count. "Flat Race" is how Irish
 # bumpers are named ("(Pro/Am) Flat Race"); flat-season races carry no type word.
 RACE_TYPE_PATTERN = r"(?i)^.*\b(hurdles?|(?:steeple)?chase|flat race|(?:n\.?h\.?|national hunt) flat|bumper)\b"
+# French trotting races carry the discipline as its own " - " part of the name:
+# "Prix De Marans - Monte", "Prix De Vaumas - Attele - Group 3". Not "Boadilla Del Monte".
+TROT_PATTERN = r"(?i)\s-\s(attel[eé]|mont[eé])\b"
 
 # Verdicts only use <b>, <p>, <ol> and <li> and (so far) no entities; these
 # cover the common ones in case that changes.
@@ -460,21 +463,23 @@ def going_group(going_shortcode: Column) -> Column:
   return group.otherwise(lit(None))
 
 
-def race_type(name: Column, country_code: Column) -> Column:
-  """UK/Irish race type from the race name, the source has no field for it:
+def race_type(name: Column) -> Column:
+  """Race type from the race name, the source has no field for it:
   '... Handicap Hurdle' -> HURDLE, '... Novices' Chase' -> CHASE,
   '... Open NH Flat Race' / '... (Pro/Am) Flat Race' -> N_H_FLAT, no type word
-  -> FLAT. Same values as horse_form.run_type. NULL outside UK/Ireland, where
-  names don't follow these words (French trotting races, US 'Race 1 - Claiming')."""
+  -> FLAT. Same values as horse_form.run_type. The words hold abroad too
+  (French '... Cross Country Chase', the US 'Race 3 - Peapack Handicap -
+  Grade 2 Hurdle'; elsewhere is flat only); French trotting ('... - Attele',
+  '... - Monte') -> TROT, a different sport, in neither code (race_code)."""
   type_word = lower(regexp_extract(name, RACE_TYPE_PATTERN, 1))
-  is_uk_ire = coalesce(country_code.isin(UK_IRE_COUNTRY_CODES), lit(False))
-  is_known = is_uk_ire & name.isNotNull()
+  is_trot = name.rlike(TROT_PATTERN)
   is_hurdle = type_word.startswith("hurdle")
   is_chase = type_word.endswith("chase")
   is_nh_flat = type_word != ""
 
   return (
-    when(~is_known, lit(None))
+    when(name.isNull(), lit(None))
+    .when(is_trot, lit("TROT"))
     .when(is_hurdle, lit("HURDLE"))
     .when(is_chase, lit("CHASE"))
     .when(is_nh_flat, lit("N_H_FLAT"))
@@ -484,8 +489,8 @@ def race_type(name: Column, country_code: Column) -> Column:
 
 def race_code(race_type: Column) -> Column:
   """FLAT or JUMPS (hurdles, chases and NH flat races: the National Hunt code,
-  whose form and ratings say little about the flat and vice versa); NULL
-  stays NULL."""
+  whose form and ratings say little about the flat and vice versa); TROT and
+  NULL -> NULL."""
   is_flat = race_type == "FLAT"
   is_jumps = race_type.isin("HURDLE", "CHASE", "N_H_FLAT")
   return (
