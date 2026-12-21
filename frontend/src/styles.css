@@ -31,7 +31,7 @@ body {
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-/* Logo centred (equal side columns), nav on the right. */
+/* Logo centred (equal side columns), odds toggle on the left, nav on the right. */
 header {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -41,12 +41,13 @@ header {
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
+.header-start { grid-column: 1; grid-row: 1; justify-self: start; }
 .brand { display: flex; grid-column: 2; }
 .brand img { display: block; height: 67px; width: auto; }
 @media (max-width: 600px) {
   .brand img { height: 48px; }
 }
-nav { display: flex; gap: 16px; justify-self: end; }
+nav { display: flex; align-items: center; gap: 16px; grid-column: 3; justify-self: end; }
 nav a { color: var(--muted); }
 nav a.active { color: var(--text); font-weight: 600; }
 

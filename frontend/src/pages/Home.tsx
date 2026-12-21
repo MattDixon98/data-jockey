@@ -5,6 +5,7 @@ import { useMeetings, useUndervalued } from "../api";
 import { ChanceBadge, isOurFavourite, OurOdds, RaceLink, Status, ValueBadge } from "../components";
 import { addDays, longDate, ordinal, raceTypeLabel, todayUk } from "../format";
 import { usePageMeta } from "../meta";
+import { Odds } from "../odds";
 import { type SortKeys, useSortable } from "../sort";
 import type { Meeting, Pick } from "../types";
 
@@ -82,7 +83,9 @@ function PicksTable({ date, title, description, empty, include }: PicksTableProp
                   <td>
                     <ValueBadge runner={pick} /> <ChanceBadge runner={pick} />
                   </td>
-                  <td className="num">{pick.model_value?.market_odds ?? "–"}</td>
+                  <td className="num">
+                    <Odds fractional={pick.model_value?.market_odds} decimal={pick.model_value?.market_odds_decimal} />
+                  </td>
                   <td className="num">
                     <OurOdds runner={pick} />
                   </td>
