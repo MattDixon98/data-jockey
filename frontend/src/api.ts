@@ -22,6 +22,13 @@ export const useRace = (raceId: string) =>
 export const useScorecard = () =>
   useQuery({ queryKey: ["scorecard"], queryFn: () => get<ScorecardRow[]>("scorecard/") });
 
+/** The whole-record rows (period_type=all), for one view: one per race group. */
+export const useScorecardTotals = (view: string) =>
+  useQuery({
+    queryKey: ["scorecard", "all", view],
+    queryFn: () => get<ScorecardRow[]>(`scorecard/?view=${view}&period_type=all`),
+  });
+
 /** One row per race day and race group, for one view (after_race or site_pick). */
 export const useDailyScorecard = (view: string) =>
   useQuery({

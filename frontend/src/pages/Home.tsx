@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import { useMeetings, useUndervalued } from "../api";
+import { useMeetings, useScorecardTotals, useUndervalued } from "../api";
 import { ChanceBadge, isOurFavourite, OurOdds, RaceLink, STRONG_CHANCE, Status, ValueBadge } from "../components";
-import { addDays, longDate, ordinal, raceTypeLabel, todayUk } from "../format";
+import { addDays, longDate, ordinal, raceTypeLabel, signedPercent, todayUk } from "../format";
 import { usePageMeta } from "../meta";
 import { type SortKeys, useSortable } from "../sort";
 import type { Meeting, Pick, Race, Runner } from "../types";
@@ -24,6 +24,26 @@ const PICK_SORT: SortKeys<Pick> = {
 
 /** Undervalued and our favourite: the horse we rate most likely to win its race. */
 const isOurPick = (pick: Pick): boolean => isOurFavourite(pick);
+
+/** How our model has done against the market so far: the return from backing our
+ * top pick in every race at SP, minus the market favourite's, as the site showed
+ * them on race morning (site_pick), all races. Nothing until the track record loads. */
+function VersusMarket() {
+  const query = useScorecardTotals("site_pick");
+  const row = query.data?.find((total) => total.race_group === "all");
+  if (row?.top_pick_roi_model == null || row.top_pick_roi_market == null) return null;
+  const difference = row.top_pick_roi_model - row.top_pick_roi_market;
+  const title = `Backing our top pick in every race at SP: ${signedPercent(row.top_pick_roi_model)}; the market favourite: ${signedPercent(row.top_pick_roi_market)} (${row.races} races).`;
+  return (
+    <>
+      So far, our model performs <strong>{signedPercent(difference)}</strong>{" "}
+      <Link to="/scorecard" title={title}>
+        against the market
+      </Link>
+      .
+    </>
+  );
+}
 
 interface PicksTableProps {
   date: string;
@@ -53,7 +73,7 @@ function PicksTable({ date, title, description, empty, include }: PicksTableProp
         {title} <span className="tag">experimental</span>
       </h2>
       <p className="muted small">
-        {description} So far these <Link to="/scorecard">haven't beaten the market</Link>.
+        {description} <VersusMarket />
       </p>
       <Status query={query}>
         {picks.length ? (
