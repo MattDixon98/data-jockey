@@ -20,6 +20,9 @@ went in (-0.0080 ± 0.0020); still noise: trouble, last-run beaten lengths, jock
 trainer 14/30-day form (jockey 30d -0.0007 ± 0.0004), draw bias, form per code; and
 input x jumps for nine more inputs (all together -0.0009 ± 0.0009): flat and jumps
 need no more than the three interactions below.
+21 Dec: prize_drop replaced class_drop + no_class_change (-0.0012 ± 0.0019, no
+worse with one input fewer; it also covers Irish races, which have no class,
+and every country). Adding it beside them: -0.0021 ± 0.0013.
 """
 
 from __future__ import annotations
@@ -69,11 +72,10 @@ INPUTS: dict[str, str] = {
   # (margin left in); the flag marks horses with no priced run (neutral value).
   "log_recent_sp_prob": "ln(recent_sp_prob)",
   "no_sp_history": flag("NOT has_sp_history"),
-  # Class
-  # This race's class minus its last run's (class 1 = top): > 0 = down in class.
-  # The flag marks races or last runs with no class (most of Ireland): 0 then.
-  "class_drop": "class_drop",
-  "no_class_change": flag("NOT has_class_change"),
+  # Class, from prize money: the last run's prize level minus this race's (log
+  # of the winner's prize against its area's median), > 0 = down in grade; 0
+  # when either is unknown (rare: every crawled race has a prize).
+  "prize_drop": "prize_drop",
   # Record
   "horse_win_rate": "horse_win_rate",
   "log_horse_runs": log_plus_one("horse_runs"),
