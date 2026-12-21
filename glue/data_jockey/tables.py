@@ -315,7 +315,10 @@ TABLES: dict[str, str] = {
           headgear_off        BOOLEAN COMMENT 'No headgear now, some at its last run',
           headgear_changed    BOOLEAN COMMENT 'Headgear different from its last run (incl. on and off)',
           jockey_upgrade      DOUBLE  COMMENT 'Jockey win rate minus the last run jockey rate as of today; 0 if the same jockey',
-          trainer_upgrade     DOUBLE  COMMENT 'Trainer win rate minus the last run trainer rate as of today; 0 if the same trainer'
+          trainer_upgrade     DOUBLE  COMMENT 'Trainer win rate minus the last run trainer rate as of today; 0 if the same trainer',
+          prize_level         DOUBLE  COMMENT 'ln(winner prize / median winner prize for its area and year): class from prize money; NULL if none',
+          has_prize_change    BOOLEAN COMMENT 'This race and its last run with one both have a prize_level',
+          prize_drop          DOUBLE  COMMENT 'Last run prize_level minus this race: > 0 = down in grade; 0 if unknown'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,

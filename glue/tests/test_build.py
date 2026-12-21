@@ -509,6 +509,63 @@ def test_runner_features_carry_has_handicap(tables, snapshot_tables):
   assert {r["has_handicap"] for r in settled} == {True}
 
 
+def test_prize_levels(spark):
+  """ln(winner's prize / median for its area and year): British and Irish races
+  share a country but not a currency; each year has its own median; trotting,
+  no race type and no prize are left out."""
+  from data_jockey.build.runner_features import prize_levels
+
+  races = spark.createDataFrame(
+    [
+      (1, "ENG", "FLAT", "2026-05-01"),
+      (2, "Scot", "HURDLE", "2026-06-01"),
+      (3, "Wale", "CHASE", "2026-07-01"),
+      (4, "Eire", "FLAT", "2026-05-01"),  # EUR: its own median
+      (5, "Nort", "HURDLE", "2026-05-01"),  # EUR too: with Ireland
+      (6, "ENG", "FLAT", "2025-05-01"),  # another year
+      (7, "FR", "TROT", "2026-05-01"),
+      (8, "ENG", None, "2026-05-01"),
+      (9, "USA", "FLAT", "2026-05-01"),
+      (10, "ENG", "FLAT", "2026-08-01"),  # no winner's prize
+    ],
+    "race_id bigint, country_code string, race_type string, race_date string",
+  ).withColumn("race_date", to_date("race_date"))
+  prizes = spark.createDataFrame(
+    [
+      (1, 1, 4000.0, "GBP"), (1, 2, 1500.0, "GBP"),
+      (2, 1, 8000.0, "GBP"),
+      (3, 1, 2000.0, "GBP"),
+      (4, 1, 10000.0, "EUR"),
+      (5, 1, 2500.0, "EUR"),
+      (6, 1, 3000.0, "GBP"),
+      (7, 1, 9000.0, "EUR"),
+      (8, 1, 5000.0, "GBP"),
+      (9, 1, 20000.0, "USD"),
+      (10, 2, 900.0, "GBP"),
+    ],
+    "race_id bigint, position int, amount double, currency string",
+  )
+  got = {row["race_id"]: row["prize_level"] for row in prize_levels(races, prizes).collect()}
+  assert set(got) == {1, 2, 3, 4, 5, 6, 9}
+  assert got[1] == pytest.approx(0.0)  # the 2026 GBP median
+  assert got[2] == pytest.approx(math.log(2))
+  assert got[3] == pytest.approx(math.log(0.5))
+  # percentile_approx's median of two is the lower one.
+  assert got[5] == pytest.approx(0.0)
+  assert got[4] == pytest.approx(math.log(4))
+  assert got[6] == pytest.approx(0.0)
+  assert got[9] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("fixture", ["tables", "snapshot_tables"])
+def test_runner_features_prize_drop(request, fixture):
+  features = request.getfixturevalue(fixture)["runner_features"]
+  # Every UK/IRE race has a winner's prize, so a level.
+  assert features.where("prize_level IS NULL").count() == 0
+  assert features.where("NOT has_prize_change AND prize_drop <> 0").count() == 0
+  assert features.where("prize_drop IS NULL").count() == 0
+
+
 def test_runner_features_ratings_compare_within_race_type(snapshot_tables):
   # Fratas: rated 115 over hurdles; last ran on the flat (76), last hurdle 112.
   (row,) = _rows(snapshot_tables["runner_features"], race_id=SETTLED_RACE, snapshot="t-1", horse_id=1082171)
@@ -759,7 +816,7 @@ KNOWN_RUN_SCHEMA = (
   "horse_id bigint, race_id bigint, race_date date, run_type string, course_shortcode string, "
   "distance_yards int, going_shortcode string, official_rating int, runner_count int, finish_position int, "
   "non_finisher_reason string, beaten_lengths double, ride_description string, odds_decimal double, "
-  "race_class int, speed_figure double"
+  "race_class int, speed_figure double, prize_level double"
 )
 
 
@@ -768,7 +825,7 @@ def _history(spark, runs):
   padded = [tuple(run) + (None,) * (7 - len(run)) for run in runs]
   rows = [
     (7, race_id, datetime.date.fromisoformat(day), "FLAT", "LIN", 1760, "GD", 70, 10, 3, None, lengths, comment,
-     sp, race_class, speed)
+     sp, race_class, speed, None)
     for race_id, day, lengths, comment, sp, race_class, speed in padded
   ]
   return horse_history(spark.createDataFrame(rows, KNOWN_RUN_SCHEMA)).orderBy("race_date").collect()

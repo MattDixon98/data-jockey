@@ -111,6 +111,7 @@ def build_all(
     tables["races"],
     tables["runners"],
     tables["courses"],
+    tables["prizes"],
   ))
   if models:
     tables["model_odds"] = keep(model_odds(tables["runner_features"], models))
