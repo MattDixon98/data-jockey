@@ -1,8 +1,9 @@
 """How good our odds and our undervalued picks have been: model_scorecard and
 model_calibration.
 
-Only out-of-sample rows (in_sample = false) of races that have been run,
-from model_value. Two views of each race:
+Only out-of-sample rows (in_sample = false) of UK/IRE races (SCORECARD_REGION:
+the site's track record; other regions' models are graded later, on their
+own) that have been run, from model_value. Two views of each race:
   after_race  the past rows: our odds vs SP, on the final field
   site_pick   the race-morning (today) row, or t-1 if there was no today
               crawl: what the site showed before the race
@@ -70,6 +71,8 @@ from data_jockey.build.model_value import with_market_probabilities
 CALIBRATION_BANDS = [0.0, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0]
 # 95% of a normal distribution lies within this many standard errors.
 Z_95 = 1.96
+# The region graded (runner_features.region); the US model's rows are left out.
+SCORECARD_REGION = "UK_IRE"
 
 
 # --- The two views ----------------------------------------------------------
@@ -122,6 +125,7 @@ def graded_view_rows(value: DataFrame, races: DataFrame, odds_history: DataFrame
   winner among the view's runners), with each runner's SP and SP probability,
   its opening-show probability, our and the market's rank in the race, and its
   race group."""
+  value = value.where(col("region") == lit(SCORECARD_REGION))
   after_race = value.where(col("snapshot") == "past").withColumn("view", lit("after_race"))
   df = after_race.unionByName(site_pick_rows(value))
   df = df.where(~col("in_sample") & col("won").isNotNull())

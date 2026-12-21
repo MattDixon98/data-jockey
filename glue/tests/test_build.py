@@ -18,7 +18,7 @@ import pytest
 from pyspark.sql.functions import col, count, expr, lit, to_date
 from pyspark.sql.functions import sum as spark_sum
 
-from conftest import CARD_FILES, FIXTURES, MODEL, RACE_FILES, build_tables
+from conftest import CARD_FILES, FIXTURES, MODEL, RACE_FILES, US_MODEL, build_tables
 from data_jockey import build, conversions, raw_schemas
 from data_jockey.build.runner_features import KNOWN_RUN_COLUMNS, change_signals, headgear_set, horse_history, known_runs
 from data_jockey.build.runner_features import own_runs, with_lifetime_counts
@@ -579,11 +579,40 @@ def test_runner_features_regions(tables):
   assert features.where("region IS NULL").count() == 0
 
 
-def test_model_odds_only_price_the_live_region(tables):
-  """The promoted models are UK/IRE ones: the USA trial's rows aren't priced."""
-  priced = {r["race_id"] for r in tables["model_odds"].select("race_id").distinct().collect()}
-  assert UK_RACE in priced
-  assert US_RACE not in priced
+def test_each_region_is_priced_by_its_own_models(tables):
+  """MODEL prices UK/IRE runners and US_MODEL (conftest) the US ones; a region
+  without a model isn't priced."""
+  odds = tables["model_odds"]
+  regions = {r.race_id: r.region for r in odds.select("race_id", "region").distinct().collect()}
+  assert regions == {UK_RACE: "UK_IRE", US_RACE: "USA"}
+
+  features = tables["runner_features"]
+  uk_only = model_odds(features, [MODEL])
+  assert {r.race_id for r in uk_only.select("race_id").distinct().collect()} == {UK_RACE}
+  us_scores = {r.ride_id: r.score for r in model_odds(features, [US_MODEL]).collect()}
+  as_uk_model = model_odds(features.withColumn("region", lit("UK_IRE")), [MODEL]).where(col("race_id") == US_RACE)
+  uk_scores = {r.ride_id: r.score for r in as_uk_model.collect()}
+  for row in odds.where(col("race_id") == US_RACE).collect():
+    assert row.score == pytest.approx(us_scores[row.ride_id])
+  assert any(abs(uk_scores[ride] - score) > 1e-9 for ride, score in us_scores.items())
+
+
+def test_the_blend_only_applies_to_uk_ire(tables):
+  both = {"SP": {"model_weight": 0.5, "market_weight": 0.5}}
+  rows = _blended_value(tables, both)
+  by_region = {}
+  for row in rows:
+    by_region.setdefault(row.region, set()).add(row.blended_prob is None)
+  assert by_region == {"UK_IRE": {False}, "USA": {True}}
+
+
+def test_the_scorecard_leaves_out_other_regions(tables):
+  older_us = {**OLDER_MODEL, "region": "USA"}
+  odds = model_odds(tables["runner_features"], [OLDER_MODEL, older_us])
+  value = model_value(odds, tables["odds_snapshots"], tables["runners"], tables["races"])
+  assert {r.race_id for r in value.where(~col("in_sample")).select("race_id").distinct().collect()} >= {UK_RACE, US_RACE}
+  graded = graded_view_rows(value, tables["races"], tables["odds_history"])
+  assert {r.race_id for r in graded.select("race_id").distinct().collect()} == {UK_RACE}
 
 
 def test_runner_features_ratings_compare_within_race_type(snapshot_tables):
@@ -1085,7 +1114,8 @@ def test_model_inputs_run_in_spark_and_are_never_null(request, fixture):
 def test_model_odds_price_every_runner_and_sum_to_one(request, fixture):
   built = request.getfixturevalue(fixture)
   odds = built["model_odds"]
-  assert odds.count() == built["runner_features"].where(col("region") == "UK_IRE").count()
+  # Both regions have a model (conftest: MODEL, US_MODEL): every runner is priced.
+  assert odds.count() == built["runner_features"].count()
   totals = odds.groupBy("race_id", "snapshot").agg(spark_sum("model_prob").alias("total")).collect()
   assert totals and all(abs(row.total - 1.0) < 1e-9 for row in totals)
   for row in odds.collect():

@@ -8,8 +8,10 @@ For each runner_features row:
   odds        = 1 / probability (and the nearest bookmaker price, for display)
 
 The SQL expressions come from the model JSON, written so Athena (training)
-and Spark (here) run them the same way. Each race uses the model chosen by
-models.date_ranges(): the newest one trained only on earlier races.
+and Spark (here) run them the same way. Each region's runners are priced by
+that region's models only (models.by_region; a region with no model yet isn't
+priced), each race by the one models.date_ranges() picks: the newest one
+trained only on earlier races.
 """
 
 from functools import reduce
@@ -21,7 +23,7 @@ from pyspark.sql.functions import max as spark_max
 from pyspark.sql.functions import sum as spark_sum
 
 from data_jockey import conversions as conv
-from data_jockey.models import date_ranges
+from data_jockey.models import by_region, date_ranges
 
 
 def model_score(model: dict) -> Column:
@@ -51,6 +53,7 @@ def model_priced_by(features: DataFrame, model: dict, after: str | None, up_to: 
     lit(model["version"]).alias("model_version"),
     trained_on_race.alias("in_sample"),
     model_score(model).alias("score"),
+    "region",
   )
 
 
@@ -74,6 +77,7 @@ def select_model_odds_columns() -> list[Column]:
     conv.fractional_odds(model_odds_decimal).alias("model_odds"),
     rank().over(by_probability).alias("model_rank"),
     count(lit(1)).over(field).alias("field_size"),
+    col("region"),
   ]
 
 
@@ -87,17 +91,12 @@ def normalise_odds(df: DataFrame) -> DataFrame:
   return df.withColumn("model_prob", model_prob)
 
 
-# The region the promoted models are trained on (model/data_jockey_model/data.py);
-# runner_features' other regions (the USA trial) aren't priced.
-MODEL_REGION = "UK_IRE"
-
-
 def model_odds(runner_features: DataFrame, models: list[dict]) -> DataFrame:
-  runner_features = runner_features.where(col("region") == MODEL_REGION)
   priced = []
-  for model, after, up_to in date_ranges(models):
-    model_rows = model_priced_by(runner_features, model, after, up_to)
-    priced.append(model_rows)
+  for region, region_models in by_region(models).items():
+    features = runner_features.where(col("region") == region)
+    for model, after, up_to in date_ranges(region_models):
+      priced.append(model_priced_by(features, model, after, up_to))
   df = reduce(DataFrame.unionByName, priced)
 
   df = normalise_odds(df)

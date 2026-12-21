@@ -20,9 +20,9 @@ from every known run (2 Dec). Places are left out: the
 source counts each-way places, whose terms depend on the field. Without the
 source's counts, our own known runs and wins stand in.
 
-Races in a modelled region only (`conversions.model_region`: UK_IRE, the live
-model's, and USA, a trial), named in `region`; training and model_odds take
-one region. Only rides that are RUNNERs at that snapshot (the
+Races in a modelled region only (`conversions.model_region`: UK_IRE and USA),
+named in `region`; each region has its own model, trained and priced on that
+region's rows only. Only rides that are RUNNERs at that snapshot (the
 field the odds are shared across). Built from every snapshot's file, like
 odds_snapshots: entries come and go between t-3 and the off, and the field
 features follow them.

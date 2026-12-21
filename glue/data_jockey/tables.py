@@ -319,7 +319,7 @@ TABLES: dict[str, str] = {
           prize_level         DOUBLE  COMMENT 'ln(winner prize / median winner prize for its area and year): class from prize money; NULL if none',
           has_prize_change    BOOLEAN COMMENT 'This race and its last run with one both have a prize_level',
           prize_drop          DOUBLE  COMMENT 'Last run prize_level minus this race: > 0 = down in grade; 0 if unknown',
-          region              STRING  COMMENT 'UK_IRE (the live model) or USA (a trial): each region is modelled on its own'
+          region              STRING  COMMENT 'UK_IRE or USA: each region has its own model'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
@@ -341,7 +341,8 @@ TABLES: dict[str, str] = {
           model_odds_decimal  DOUBLE  COMMENT '1 / model_prob (stake included)',
           model_odds          STRING  COMMENT 'Nearest standard bookmaker price, e.g. 10/3, Evens',
           model_rank          INT     COMMENT '1 = our favourite in the race at this snapshot',
-          field_size          INT     COMMENT 'Runners the probability is shared across'
+          field_size          INT     COMMENT 'Runners the probability is shared across',
+          region              STRING  COMMENT 'UK_IRE or USA: the region whose model priced it'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
@@ -372,12 +373,13 @@ TABLES: dict[str, str] = {
           finish_position     INT,
           blend_version       STRING  COMMENT 'Which blend (model/blend.json) gave blended_prob; NULL without one',
           blended_prob        DOUBLE  COMMENT 'Our probability and the market probability combined, sums to 1 per race and snapshot; the flag uses it when set',
-          blended_expected_value DOUBLE COMMENT 'blended_prob x market decimal odds - 1'
+          blended_expected_value DOUBLE COMMENT 'blended_prob x market decimal odds - 1',
+          region              STRING  COMMENT 'UK_IRE or USA; the blend and the scorecard are UK_IRE only'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
-  # How good our odds and undervalued picks have been, out of sample (see
-  # build/model_scorecard.py). One row per view (after_race = vs SP on the
+  # How good our odds and undervalued picks have been, out of sample, on UK/IRE
+  # races (see build/model_scorecard.py). One row per view (after_race = vs SP on the
   # final field, site_pick = the race-morning flag), period and race group.
   "model_scorecard": """
       CREATE TABLE IF NOT EXISTS {db}.model_scorecard (

@@ -164,8 +164,8 @@ GOING_GROUPS = {
 
 # Courses' country short_name for Great Britain and Ireland.
 UK_IRE_COUNTRY_CODES = ["ENG", "Scot", "Wale", "Nort", "Eire"]
-# The regions runner_features covers, each modelled on its own: the live model
-# is UK_IRE; USA is a trial (21 Dec). Other countries have too few races.
+# The regions runner_features covers, each with its own model (models.MODEL_FOLDERS)
+# and served on the site. Other countries have too few races.
 MODEL_REGIONS = {
   "UK_IRE": UK_IRE_COUNTRY_CODES,
   "USA": ["USA"],
