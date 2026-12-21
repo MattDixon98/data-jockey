@@ -1,5 +1,6 @@
 from pyspark.sql import Column, DataFrame
-from pyspark.sql.functions import coalesce, col, lit, to_date, when
+from pyspark.sql.functions import coalesce, col, countDistinct, lit, to_date, when
+from pyspark.sql.functions import min as spark_min
 
 from data_jockey import conversions as conv
 from data_jockey.build.utilities import card_races, from_past, latest, most_trusted, with_snapshot
@@ -30,6 +31,33 @@ def race_morning_forecasts(all_race_files: DataFrame) -> DataFrame:
   df = df.where(is_pre_race & col("betting_forecast").isNotNull())
   df = most_trusted(df, ["race_id"])
   return df.select("race_id", "betting_forecast").dropDuplicates(["race_id"])
+
+
+SOURCE_RUN_TYPES = ["FLAT", "HURDLE", "CHASE", "N_H_FLAT"]
+
+
+def source_run_types(form: DataFrame) -> DataFrame:
+  """race_id, source_run_type: the source's own race type, which it only gives
+  in runners' previous_results (horse_form.run_type), so only for races already
+  run. Only when every form row of the race agrees on one of the usual values
+  (one stray "JUMP" seen)."""
+  is_usual = col("run_type").isin(SOURCE_RUN_TYPES)
+  df = form.where(is_usual).groupBy("race_id").agg(
+    countDistinct("run_type").alias("_types"),
+    spark_min("run_type").alias("source_run_type"),
+  )
+  return df.where(col("_types") == 1).select("race_id", "source_run_type")
+
+
+def with_race_type(df: DataFrame, run_types: DataFrame) -> DataFrame:
+  """Adds race_type: the source's run_type once the race is run, else the name
+  rule (conversions.race_type). The name misses some: Gold Cups that are chases
+  without the word, flat races with a sponsor's "Chase" ("Chase Distillery EBF
+  Fillies' Handicap"). Upcoming races still get the name rule's answer.
+  `run_types` = source_run_types()."""
+  df = df.join(run_types, "race_id", "left")
+  race_type = coalesce(col("source_run_type"), conv.race_type(col("name")))
+  return df.withColumn("race_type", race_type).drop("source_run_type")
 
 
 def select_race_columns() -> list[Column]:
@@ -70,9 +98,15 @@ def select_race_columns() -> list[Column]:
   ]
 
 
-def races(racecards: DataFrame, races_raw: DataFrame, all_race_files: DataFrame) -> DataFrame:
+def races(
+  racecards: DataFrame,
+  races_raw: DataFrame,
+  all_race_files: DataFrame,
+  run_types: DataFrame,
+) -> DataFrame:
   """`races_raw` = each race's most trusted file (race_files); `all_race_files`
-  = every snapshot, for the race-morning forecast."""
+  = every snapshot, for the race-morning forecast; `run_types` =
+  source_run_types(), the source's race types."""
   df = races_raw.select(select_race_columns())
   df = latest(df, ["race_id"], [col("race_date").desc()])
   df = df.join(race_morning_forecasts(all_race_files), "race_id", "left")
@@ -80,5 +114,5 @@ def races(racecards: DataFrame, races_raw: DataFrame, all_race_files: DataFrame)
   # The racecard adds course, country, going shortcode, surface and verdict.
   df = df.join(card_races(racecards), "race_id", "left")
   df = df.withColumn("surface", coalesce("race_surface", "card_surface"))
-  df = df.withColumn("race_type", conv.race_type(col("name")))
+  df = with_race_type(df, run_types)
   return df.withColumn("verdict", conv.strip_html(col("card_verdict")))

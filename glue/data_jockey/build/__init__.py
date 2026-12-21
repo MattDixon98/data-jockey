@@ -33,7 +33,7 @@ from data_jockey.build.model_value import model_value
 from data_jockey.build.odds_history import odds_history
 from data_jockey.build.odds_snapshots import odds_snapshots
 from data_jockey.build.prizes import prizes
-from data_jockey.build.races import races
+from data_jockey.build.races import races, source_run_types
 from data_jockey.build.runner_features import runner_features
 from data_jockey.build.runners import runners
 from data_jockey.build.speed_figures import with_speed_figures, with_standard_times
@@ -87,8 +87,11 @@ def build_all(
   all_race_files = races_raw.cache()
   racecards = racecard_files(racecards).cache()
   races_raw = race_files(races_raw).cache()
-  # Speed figures: standard times on races, each runner's figure from them.
-  race_table = keep(with_standard_times(races(racecards, races_raw, all_race_files)))
+  # Races take the source's race type from horse_form. Speed figures: standard
+  # times on races, each runner's figure from them.
+  form = keep(horse_form(races_raw))
+  run_types = keep(source_run_types(form))
+  race_table = keep(with_standard_times(races(racecards, races_raw, all_race_files, run_types)))
   tables = {
     "courses": courses(racecards),
     "meetings": meetings(racecards),
@@ -98,7 +101,7 @@ def build_all(
     "jockeys": jockeys(races_raw),
     "trainers": trainers(races_raw),
     "prizes": prizes(races_raw),
-    "horse_form": horse_form(races_raw),
+    "horse_form": form,
     "odds_snapshots": keep(odds_snapshots(all_race_files)),
     "odds_history": odds_history(races_raw),
   }

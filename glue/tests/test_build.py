@@ -161,6 +161,36 @@ def test_race_type_matches_source_run_type(request, fixture):
     assert race["race_type"] == race["run_type"], race["name"]
 
 
+def test_race_type_prefers_source_run_type(spark):
+  """The source's run_type wins once the race is run (when its form rows agree on
+  a usual value); the name rule covers the rest."""
+  from data_jockey.build.races import source_run_types, with_race_type
+
+  races = spark.createDataFrame(
+    [
+      (1, "Paddy Power Irish Gold Cup (Grade 1)"),  # a chase without the word
+      (2, "Chase Distillery EBF Fillies' Handicap"),  # flat, a sponsor's "Chase"
+      (3, "Racing TV Handicap Hurdle"),  # form disagrees: name rule
+      (4, "Some Novices' Chase"),  # not run yet: name rule
+      (5, "Prix Presto - Attele"),  # trotting, no source type
+      (6, "Odd Hurdle"),  # only an unusual source value: name rule
+    ],
+    "race_id bigint, name string",
+  )
+  form = spark.createDataFrame(
+    [
+      (1, "CHASE"), (1, "CHASE"), (1, None),
+      (2, "FLAT"),
+      (3, "HURDLE"), (3, "FLAT"),
+      (5, None),
+      (6, "JUMP"),
+    ],
+    "race_id bigint, run_type string",
+  )
+  got = {row["race_id"]: row["race_type"] for row in with_race_type(races, source_run_types(form)).collect()}
+  assert got == {1: "CHASE", 2: "FLAT", 3: "HURDLE", 4: "CHASE", 5: "TROT", 6: "HURDLE"}
+
+
 @pytest.mark.parametrize("race_id, expected", [(FR_RACE, "TROT"), (US_RACE, "FLAT")])
 def test_race_type_abroad(tables, race_id, expected):
   (race,) = _rows(tables["races"], race_id=race_id)
@@ -925,34 +955,39 @@ def test_amended_result_is_used(snapshot_tables):
 # --- Model odds -------------------------------------------------------------
 
 
-def test_no_models_means_no_model_odds(spark):
-  # build_all only defines DataFrames (nothing runs), so this is cheap.
-  cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, CARD_FILES)
-  races = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
-  built = build.build_all(cards, races)
-  assert "model_odds" not in built
-  assert "runner_features" in built
-  spark.catalog.clearCache()  # build_all registers caches even though nothing ran
-
-
-def test_build_all_keeps_every_table_others_are_built_from(spark):
-  # A spy instead of a real checkpoint, so nothing runs. Like a checkpoint it
-  # cuts the plan (an empty table with the same columns): uncut, every table
-  # carries the whole chain and analysing it ran the 2 GB driver out of memory.
-  cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, CARD_FILES)
-  races = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
-  kept = []
+def _plan_cutting_spy(spark, kept):
+  """A keep for build_all that runs nothing. Like a checkpoint it cuts the plan
+  (an empty table with the same columns): uncut, every table carries the whole
+  chain and analysing runner_features ran the 2 GB driver out of memory."""
 
   def keep(df):
     cut = spark.createDataFrame([], df.schema)
     kept.append(cut)
     return cut
 
-  built = build.build_all(cards, races, [MODEL], keep=keep)
-  for name in ["races", "runners", "odds_snapshots", "runner_features", "model_odds", "model_value"]:
+  return keep
+
+
+def test_no_models_means_no_model_odds(spark):
+  cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, CARD_FILES)
+  races = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
+  built = build.build_all(cards, races, keep=_plan_cutting_spy(spark, []))
+  assert "model_odds" not in built
+  assert "runner_features" in built
+  spark.catalog.clearCache()  # build_all registers caches even though nothing ran
+
+
+def test_build_all_keeps_every_table_others_are_built_from(spark):
+  cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, CARD_FILES)
+  races = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
+  kept = []
+  built = build.build_all(cards, races, [MODEL], keep=_plan_cutting_spy(spark, kept))
+  tables = ["horse_form", "races", "runners", "odds_snapshots", "runner_features", "model_odds", "model_value"]
+  for name in tables:
     assert any(df is built[name] for df in kept), name
-  # Plus the graded rows the scorecard and calibration share.
-  assert len(kept) == 7
+  # Plus the source run types races are built from, and the graded rows the
+  # scorecard and calibration share.
+  assert len(kept) == 9
   spark.catalog.clearCache()
 
 

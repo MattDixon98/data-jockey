@@ -1,6 +1,7 @@
--- Races (every country) whose race_type (from the race name) disagrees with the source's
--- run_type for the same race (from runners' previous_results, in horse_form).
--- Expected: no rows. A row means the name rule in conversions.race_type misses a case.
+-- Races (every country) whose race_type disagrees with the source's run_type for the same
+-- race (from runners' previous_results, in horse_form). race_type takes the source's value
+-- when its rows agree (build/races.py), so expected: only races whose form rows disagree
+-- (type_count > 1, named by the rule) and the odd unusual value (one "JUMP" seen).
 WITH source_types AS (
   SELECT race_id, MIN(run_type) AS run_type, COUNT(DISTINCT run_type) AS type_count
   FROM data_jockey.horse_form
