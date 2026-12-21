@@ -15,7 +15,7 @@ def test_aliases_are_shared_between_models():
 def test_query_selects_every_input_from_past_rows():
   aliases = input_aliases(INPUTS)
   sql = training_query("data_jockey", aliases)
-  assert "snapshot = 'past'" in sql
+  assert "snapshot = 'past' AND region = 'UK_IRE'" in sql
   assert "result_status = 'complete'" in sql
   for expression, alias in aliases.items():
     assert f"CAST({expression} AS DOUBLE) AS {alias}" in sql
