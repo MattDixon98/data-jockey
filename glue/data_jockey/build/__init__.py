@@ -34,7 +34,7 @@ from data_jockey.build.odds_history import odds_history
 from data_jockey.build.odds_snapshots import odds_snapshots
 from data_jockey.build.prizes import prizes
 from data_jockey.build.races import races, source_run_types
-from data_jockey.build.runner_features import runner_features
+from data_jockey.build.runner_features import prize_levels, runner_features
 from data_jockey.build.runners import runners
 from data_jockey.build.speed_figures import with_speed_figures, with_standard_times
 from data_jockey.build.trainers import trainers
@@ -106,12 +106,13 @@ def build_all(
     "odds_history": odds_history(races_raw),
   }
   # Model features are built on top of the tables above.
+  levels = keep(prize_levels(tables["races"], tables["prizes"]))
   tables["runner_features"] = keep(runner_features(
     all_race_files,
     tables["races"],
     tables["runners"],
     tables["courses"],
-    tables["prizes"],
+    levels,
   ))
   if models:
     tables["model_odds"] = keep(model_odds(tables["runner_features"], models))

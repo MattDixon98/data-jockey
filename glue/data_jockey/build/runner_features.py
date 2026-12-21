@@ -826,10 +826,10 @@ def runner_features(
   races: DataFrame,
   runners: DataFrame,
   courses: DataFrame,
-  prizes: DataFrame,
+  levels: DataFrame,
 ) -> DataFrame:
-  """Takes every raw race file (all snapshots) plus the built races, runners, courses and prizes tables."""
-  levels = prize_levels(races, prizes)
+  """Takes every raw race file (all snapshots) plus the built races, runners and
+  courses tables and each race's prize level (prize_levels)."""
   known = known_runs(all_race_files, runners, races, courses).join(levels, "race_id", "left")
   horse_runs = horse_history(known)
   df = with_lifetime_counts(targets(all_race_files, races), horse_runs)

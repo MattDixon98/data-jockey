@@ -1042,9 +1042,10 @@ def test_build_all_keeps_every_table_others_are_built_from(spark):
   tables = ["horse_form", "races", "runners", "odds_snapshots", "runner_features", "model_odds", "model_value"]
   for name in tables:
     assert any(df is built[name] for df in kept), name
-  # Plus the source run types races are built from, and the graded rows the
-  # scorecard and calibration share.
-  assert len(kept) == 9
+  # Plus the source run types races are built from, the prize levels
+  # runner_features is built from, and the graded rows the scorecard and
+  # calibration share.
+  assert len(kept) == 10
   spark.catalog.clearCache()
 
 
