@@ -470,11 +470,13 @@ def test_runner_features_model_inputs_never_null(request, fixture):
       assert features.where(col(column).isNull()).count() == 0, column
 
 
-def test_runner_features_only_uk_ire_runners(tables):
+def test_runner_features_one_row_per_runner_in_modelled_regions(tables):
+  """The UK and US races (regions UK_IRE and USA), not the French one: one row per RUNNER."""
   features = tables["runner_features"]
-  assert {r.race_id for r in features.select("race_id").distinct().collect()} == {UK_RACE}
-  runners = _rows(tables["runners"], race_id=UK_RACE)
-  assert features.count() == sum(1 for r in runners if r["status"] == "RUNNER")
+  assert {r.race_id for r in features.select("race_id").distinct().collect()} == {UK_RACE, US_RACE}
+  for race_id in (UK_RACE, US_RACE):
+    runners = _rows(tables["runners"], race_id=race_id)
+    assert features.where(col("race_id") == race_id).count() == sum(1 for r in runners if r["status"] == "RUNNER")
 
 
 def test_runner_features_dont_see_the_race_itself(snapshot_tables):
@@ -650,11 +652,15 @@ def test_runner_features_recent_rates_fall_back_to_the_long_run_rate(request, fi
 
 def test_runner_features_no_draw_outside_flat_races(request):
   # The fixtures' UK/IRE races are all jumps: no stalls, so no draw features.
+  # The US race is flat: its runners are drawn.
   for fixture in ("tables", "snapshot_tables"):
-    for row in request.getfixturevalue(fixture)["runner_features"].collect():
+    features = request.getfixturevalue(fixture)["runner_features"]
+    for row in features.where(col("region") == "UK_IRE").collect():
       assert not row.has_draw
       assert row.draw_position == 0.0
       assert row.draw_bias == 0.0
+  us_rows = request.getfixturevalue("tables")["runner_features"].where(col("race_id") == US_RACE).collect()
+  assert us_rows and all(row.has_draw for row in us_rows)
 
 
 def test_draw_bias_learns_the_slope_of_form_on_stall(spark):
@@ -732,11 +738,11 @@ def test_own_runs_match_the_source_listing(tables):
   is like-for-like with listed history."""
   ours = own_runs(tables["runners"], tables["races"], tables["courses"])
   ours = {(r.horse_id, r.race_id): r.asDict() for r in ours.collect()}
-  assert {race_id for _, race_id in ours} == {UK_RACE}
+  assert {race_id for _, race_id in ours} == {UK_RACE, US_RACE}
 
   # The listing has no beaten distances or times: everything else should agree.
   shared = [name for name in KNOWN_RUN_COLUMNS if name not in ("beaten_lengths", "speed_figure")]
-  listed = tables["horse_form"].where(col("race_id") == UK_RACE).select(shared)
+  listed = tables["horse_form"].where(col("race_id").isin(UK_RACE, US_RACE)).select(shared)
   listed = {(r.horse_id, r.race_id): r.asDict() for r in listed.collect()}
   assert ours
   assert set(ours) <= set(listed)
@@ -825,8 +831,8 @@ def test_known_runs_beaten_lengths(spark, tables):
   uk_race = {r.finish_position: r.beaten_lengths for r in known.where(col("race_id") == UK_RACE).collect()}
   # Ours: the pulled-up runner counts as the cap.
   assert uk_race == {1: 0.0, 2: pytest.approx(0.3), 3: pytest.approx(2.05), 4: pytest.approx(22.05), None: 30.0}
-  # Listed only: no distances, even for a non-finisher.
-  listed = known.where(col("race_id") != UK_RACE)
+  # Listed only (not our UK or US results): no distances, even for a non-finisher.
+  listed = known.where(~col("race_id").isin(UK_RACE, US_RACE))
   assert listed.where(col("beaten_lengths").isNotNull()).count() == 0
 
 
@@ -1079,7 +1085,7 @@ def test_model_inputs_run_in_spark_and_are_never_null(request, fixture):
 def test_model_odds_price_every_runner_and_sum_to_one(request, fixture):
   built = request.getfixturevalue(fixture)
   odds = built["model_odds"]
-  assert odds.count() == built["runner_features"].count()
+  assert odds.count() == built["runner_features"].where(col("region") == "UK_IRE").count()
   totals = odds.groupBy("race_id", "snapshot").agg(spark_sum("model_prob").alias("total")).collect()
   assert totals and all(abs(row.total - 1.0) < 1e-9 for row in totals)
   for row in odds.collect():
