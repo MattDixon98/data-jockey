@@ -15,6 +15,7 @@ backend/staticfiles/
 # Node / TypeScript
 node_modules/
 .crawlers-cache/
+crawlers/local-raw/
 *.tsbuildinfo
 crawlers/dist/
 frontend/dist/
@@ -40,3 +41,6 @@ model/local-runs/
 
 # Serving snapshot downloaded by fetch_snapshot (and its .etag)
 backend/data/
+
+# Personal files
+jobs/
