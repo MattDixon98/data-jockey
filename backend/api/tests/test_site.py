@@ -1,5 +1,11 @@
 """robots.txt and the sitemap (the app app), here so `manage.py test api` (CI) runs them."""
-from .snapshot import PAST_RACE, TODAY_RACE, SnapshotTestCase
+import datetime
+
+from racing import models
+
+from .snapshot import PAST_RACE, RACE_DAY, TODAY_RACE, SnapshotTestCase
+
+OLD_RACE = 2900
 
 
 class SearchEngineTests(SnapshotTestCase):
@@ -16,9 +22,10 @@ class SearchEngineTests(SnapshotTestCase):
     self.assertEqual(response.status_code, 200)
     body = response.content.decode()
     self.assertIn("<sitemapindex", body)
+    # Each section's lastmod is its newest page's: the snapshot's build date.
     for section in ["pages", "races"]:
       self.assertIn(
-        f"<sitemap><loc>http://testserver/sitemap-{section}.xml</loc></sitemap>",
+        f"<sitemap><loc>http://testserver/sitemap-{section}.xml</loc><lastmod>2026-11-19</lastmod></sitemap>",
         body,
       )
 
@@ -32,3 +39,12 @@ class SearchEngineTests(SnapshotTestCase):
 
   def test_unknown_sitemap_section_is_a_404(self):
     self.assertEqual(self.client.get("/sitemap-nope.xml").status_code, 404)
+
+  def test_race_lastmod_stops_the_day_after_the_race(self):
+    # The snapshot was built on RACE_DAY: its races were last changed then, but a race
+    # run weeks ago last changed the morning after, when its result came in.
+    race_day = RACE_DAY - datetime.timedelta(days=30)
+    models.Race.objects.create(race_id=OLD_RACE, meeting_id=11, course_id=2, race_date=race_day, snapshot="past")
+    body = self.client.get("/sitemap-races.xml").content.decode()
+    self.assertIn(f"<loc>http://testserver/races/{OLD_RACE}</loc><lastmod>2026-10-21</lastmod>", body)
+    self.assertIn(f"<loc>http://testserver/races/{TODAY_RACE}</loc><lastmod>2026-11-19</lastmod>", body)
