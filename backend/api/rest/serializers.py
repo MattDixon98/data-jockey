@@ -33,7 +33,7 @@ class CourseSerializer(serializers.ModelSerializer):
 class CourseRefSerializer(serializers.ModelSerializer):
   class Meta:
     model = models.Course
-    fields = ["course_id", "name"]
+    fields = ["course_id", "name", "country_code"]
 
 
 class HorseSerializer(serializers.ModelSerializer):

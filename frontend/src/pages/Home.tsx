@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { useMeetings, useScorecardTotals, useUndervalued } from "../api";
 import { ChanceBadge, isOurFavourite, OurOdds, RaceLink, STRONG_CHANCE, Status, ValueBadge } from "../components";
-import { addDays, longDate, ordinal, raceTypeLabel, signedPercent, todayUk } from "../format";
+import { addDays, courseLabel, longDate, ordinal, raceTypeLabel, signedPercent, todayUk } from "../format";
 import { usePageMeta } from "../meta";
 import { Odds } from "../odds";
 import { type SortKeys, useSortable } from "../sort";
@@ -93,7 +93,7 @@ function PicksTable({ date, title, description, empty, include }: PicksTableProp
                 <tr key={pick.ride_id}>
                   <td>
                     <RaceLink id={pick.race.race_id}>
-                      {pick.race.race_time} {pick.race.course?.name}
+                      {pick.race.race_time} {courseLabel(pick.race.course)}
                     </RaceLink>
                   </td>
                   <td>
@@ -157,7 +157,7 @@ function StrongChanceTable({ meetings }: { meetings: Meeting[] }) {
   const contenders = meetings
     .flatMap((meeting) =>
       meeting.races.flatMap((race) =>
-        race.runners.map((runner) => ({ runner, race, course: meeting.course?.name ?? "" })),
+        race.runners.map((runner) => ({ runner, race, course: courseLabel(meeting.course) })),
       ),
     )
     .filter(({ runner }) => runner.status === "RUNNER" && (runner.model_odds?.model_prob ?? 0) >= STRONG_CHANCE)
@@ -211,7 +211,7 @@ function StrongChanceTable({ meetings }: { meetings: Meeting[] }) {
 function MeetingCard({ meeting }: { meeting: Meeting }) {
   return (
     <section className="panel">
-      <h2>{meeting.course?.name}</h2>
+      <h2>{courseLabel(meeting.course)}</h2>
       <p className="muted">
         {[meeting.going, meeting.surface_summary].filter(Boolean).join(" · ")}
       </p>
@@ -273,7 +273,8 @@ export default function Home() {
   // One course at a time. The choice lives in the URL (?course=Ascot) so it
   // survives a refresh and the back button; with none chosen, or one not racing
   // that day, it's the first course in the list.
-  const courses = (meetings.data ?? []).map((meeting) => meeting.course?.name ?? "").filter(Boolean);
+  const labels = new Map((meetings.data ?? []).map((meeting) => [meeting.course?.name ?? "", courseLabel(meeting.course)]));
+  const courses = [...labels.keys()].filter(Boolean);
   const wanted = params.get("course");
   const course = wanted && courses.includes(wanted) ? wanted : courses[0];
   const shown = (meetings.data ?? []).filter((meeting) => meeting.course?.name === course);
@@ -319,7 +320,7 @@ export default function Home() {
               <select value={course} onChange={(event) => pickCourse(event.target.value)}>
                 {courses.map((name) => (
                   <option key={name} value={name}>
-                    {name}
+                    {labels.get(name)}
                   </option>
                 ))}
               </select>

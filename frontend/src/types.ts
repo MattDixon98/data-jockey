@@ -4,6 +4,11 @@ export interface Ref {
   name: string;
 }
 
+export interface CourseRef extends Ref {
+  /** ENG, Scot, Wale, Nort or Eire. */
+  country_code: string | null;
+}
+
 export interface ModelOdds {
   model_prob: number;
   model_odds: string | null;
@@ -46,7 +51,7 @@ export interface Runner {
 
 export interface Race {
   race_id: number;
-  course: Ref | null;
+  course: CourseRef | null;
   race_date: string;
   race_time: string;
   name: string;
@@ -69,7 +74,7 @@ export interface RaceCard extends Race {
 
 export interface Meeting {
   meeting_id: number;
-  course: Ref | null;
+  course: CourseRef | null;
   going: string | null;
   surface_summary: string | null;
   weather: string | null;
