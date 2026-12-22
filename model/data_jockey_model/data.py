@@ -30,8 +30,8 @@ def input_aliases(*input_sets: dict[str, str]) -> dict[str, str]:
 
 def training_query(database: str, aliases: dict[str, str], regions: tuple[str, ...] = ("UK_IRE",)) -> str:
   """Past-snapshot runners of complete races in the given regions
-  (runner_features.region: UK_IRE is the live model, USA a trial), with every
-  input, the region and SP.
+  (runner_features.region: UK_IRE, USA, FR; each has its own model, run.REGIONS),
+  with every input, the region and SP.
 
   The inputs are evaluated against runner_features alone (inside the CTE), so
   their column names can't clash with races or runners columns."""
