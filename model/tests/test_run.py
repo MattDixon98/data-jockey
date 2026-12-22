@@ -2,6 +2,7 @@
 faked (the queries answered with synthetic races)."""
 
 import json
+from datetime import date
 
 import pandas as pd
 import pytest
@@ -97,3 +98,35 @@ def test_a_failing_blend_does_not_stop_the_models(fake):
   assert "model/current.json" in fake.documents
   assert "model/usa/current.json" in fake.documents
   assert fake.deleted == []
+
+
+def test_backfill_trains_earlier_models_on_earlier_races_only(fake, tmp_path):
+  _run()
+  current = fake.documents["model/usa/current.json"]
+  cutoffs = [date(2026, 12, 5), date(2026, 12, 12)]
+  results = running.backfill_region(
+    None, None, "bucket", "data_jockey", "s3://bucket/tmp/", "USA", cutoffs, str(tmp_path), publish=True,
+  )
+  assert list(results) == ["2026-12-06", "2026-12-13"]
+  for cutoff, version in zip(cutoffs, results):
+    model = fake.documents[f"model/usa/promoted/{version}.json"]
+    assert model["region"] == "USA"
+    assert model["trained_on"]["to"] == f"{cutoff}"
+    assert f"model/usa/versions/{version}.md" in fake.documents
+    assert (tmp_path / "usa" / f"{version}.json").exists()
+  assert fake.documents["model/usa/current.json"] == current
+
+
+def test_backfill_without_publish_writes_nothing_to_s3(fake, tmp_path):
+  _run()
+  before = dict(fake.documents)
+  running.backfill_region(None, None, "bucket", "data_jockey", "s3://bucket/tmp/", "USA", [date(2026, 12, 5)], str(tmp_path))
+  assert fake.documents == before
+  assert (tmp_path / "usa" / "2026-12-06.json").exists()
+
+
+def test_backfill_refuses_cutoffs_the_current_model_covers(fake, tmp_path):
+  _run()
+  current_to = date.fromisoformat(fake.documents["model/usa/current.json"]["trained_on"]["to"])
+  with pytest.raises(ValueError, match="not before the current model"):
+    running.backfill_region(None, None, "bucket", "data_jockey", "s3://bucket/tmp/", "USA", [current_to], str(tmp_path))

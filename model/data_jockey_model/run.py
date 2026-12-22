@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import pandas as pd
 
 from data_jockey_model import blend as blending
 from data_jockey_model import pipeline
@@ -138,6 +140,63 @@ def train_blend(
     delete(s3, bucket, f"{model_prefix}{BLEND}")
     print("No blend adopted: blend.json removed (flags use our probability)")
   return blend
+
+
+def backfill_region(
+  athena,
+  s3,
+  bucket: str,
+  database: str,
+  athena_output: str,
+  region: str,
+  cutoffs: list[date],
+  local_dir: str,
+  publish: bool = False,
+  model_prefix: str = "model/",
+) -> dict[str, pipeline.TrainingResult]:
+  """Earlier models for a region that has only just got its first one, so its
+  past races are priced out of sample (models.py: each race by the newest
+  model trained only on races before it) and its track record starts with
+  some history. For each cutoff: trained on the region's races up to that day
+  only, as the job would have trained it the next morning (version = the day
+  after, trained_on.to = the cutoff). The inputs are today's, so they were
+  chosen with hindsight; the weights never see a race after their cutoff.
+
+  Always written to `local_dir`; with `publish`, also to the region's
+  versions/ and promoted/ (never current.json). Every cutoff must be before
+  the current model's training ended, or a backfilled model would price races
+  the current one should."""
+  setup = next(s for s in REGIONS if s.region == region)
+  folder = f"{model_prefix}{setup.folder}"
+  current = read_json(s3, bucket, f"{folder}{CURRENT}")
+  if current is None or current.get("region", "UK_IRE") != region:
+    raise ValueError(f"{folder}{CURRENT} is not a {region} model: run the training job first")
+  current_to = date.fromisoformat(current["trained_on"]["to"])
+  late = [day for day in cutoffs if day >= current_to]
+  if late:
+    raise ValueError(f"cutoffs {[f'{d}' for d in late]} are not before the current model's training ended ({current_to})")
+
+  aliases = input_aliases(INPUTS)
+  rows = query(athena, s3, training_query(database, aliases, regions=(region,)), athena_output)
+  print(f"{region} rows: {len(rows):,}")
+  created_at = datetime.now(ZoneInfo("Europe/London")).isoformat(timespec="seconds")
+
+  results = {}
+  for cutoff in sorted(cutoffs):
+    version = f"{cutoff + timedelta(days=1):%Y-%m-%d}"
+    known = rows[pd.to_datetime(rows["race_date"]) <= pd.Timestamp(cutoff)]
+    result = pipeline.train(known, INPUTS, aliases, None, version, created_at, region, setup.test_days)
+    report = result.report.replace(f"# Model {version}", f"# Model {version} (backfilled, races to {cutoff})", 1)
+    save_locally(Path(local_dir) / region.lower(), version, result, report)
+    if publish:
+      model_json = json.dumps(result.model, indent=2) + "\n"
+      write_text(s3, bucket, f"{folder}versions/{version}.json", model_json, "application/json")
+      write_text(s3, bucket, f"{folder}versions/{version}.md", report, "text/markdown")
+      write_text(s3, bucket, f"{folder}promoted/{version}.json", model_json, "application/json")
+      print(f"Published {version} to s3://{bucket}/{folder}promoted/")
+    print(f"{version}: trained on {result.model['trained_on']}, test log-loss {result.model['test'].get('log_loss')}")
+    results[version] = result
+  return results
 
 
 def run(
