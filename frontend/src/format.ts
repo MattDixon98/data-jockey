@@ -33,8 +33,17 @@ export function ordinal(position: number): string {
   return `${position}${suffix}`;
 }
 
-/** The source's country codes as shown: the four UK nations as UK, Eire as IRE, others as given. */
-const COUNTRY_LABELS: Record<string, string> = { ENG: "UK", Scot: "UK", Wale: "UK", Nort: "UK", Eire: "IRE" };
+/**
+ * The source's country codes as shown, always two letters: the four UK nations as UK, Eire as IE, the source's
+ * three-letter racing codes as ISO 3166 (USA → US, AUS → AU...); two-letter codes as given.
+ */
+const COUNTRY_LABELS: Record<string, string> = {
+  ENG: "UK", Scot: "UK", Wale: "UK", Nort: "UK", Eire: "IE",
+  USA: "US", CAN: "CA", AUS: "AU", SAF: "ZA", JPN: "JP", GER: "DE", ITY: "IT", ARG: "AR", BRZ: "BR",
+  CHI: "CL", URU: "UY", PER: "PE", UAE: "AE", KSA: "SA", BHR: "BH", QAT: "QA", SIN: "SG", MAC: "MO",
+  KOR: "KR", IND: "IN", TUR: "TR", SWE: "SE", NOR: "NO", DEN: "DK", SPA: "ES", HOL: "NL", BEL: "BE",
+  SWI: "CH", AUT: "AT", CZE: "CZ", POL: "PL", HUN: "HU", MOR: "MA",
+};
 
 /** "Huntingdon - UK"; just the name when the country is unknown. */
 export function courseLabel(course: CourseRef | null | undefined): string {
