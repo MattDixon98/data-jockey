@@ -19,7 +19,7 @@ import numpy as np
 from data_jockey_model.fit import Races
 
 CALIBRATION_BANDS = [0.0, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0]
-# Same settings as the glue side (conversions.SHIN_ITERATIONS / SHIN_MAX_Z).
+# Same settings as the glue side (conversions/odds.py: SHIN_ITERATIONS / SHIN_MAX_Z).
 SHIN_ITERATIONS = 30
 SHIN_MAX_Z = 0.5
 

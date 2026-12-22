@@ -3,11 +3,16 @@ a table's schema, picking each race's most trusted snapshot, flattening the
 raw racecard and race DataFrames, and point-in-time aggregates (`as_of`)."""
 
 from pyspark.sql import Column, DataFrame, Window
-from pyspark.sql.functions import col, datediff, explode, lit, row_number, to_date, when
+from pyspark.sql.functions import coalesce, col, datediff, explode, last, lit, row_number, to_date, when
 from pyspark.sql.functions import min as spark_min
 from pyspark.sql.types import StructType
 
 from data_jockey import conversions as conv
+
+
+def fill(name: str, value: float = 0) -> Column:
+  """The column, or `value` where it is NULL (a model input is never NULL)."""
+  return coalesce(col(name), lit(value))
 
 
 def latest(df: DataFrame, keys: list[str], order_by: list[Column]) -> DataFrame:
@@ -133,6 +138,16 @@ def rides(races: DataFrame, *race_columns: Column) -> DataFrame:
   )
 
 
+def complete_runs(runners: DataFrame, races: DataFrame, *race_columns: Column | str) -> DataFrame:
+  """Each past RUNNER of a complete race in a modelled region (our own
+  results), with race_columns from its race."""
+  is_modelled = conv.model_region(col("country_code")).isNotNull()
+  is_complete = col("result_status") == "complete"
+  is_past_runner = (col("snapshot") == "past") & (col("status") == "RUNNER")
+  complete_races = races.where(is_modelled & is_complete).select("race_id", *race_columns)
+  return runners.where(is_past_runner).join(complete_races, "race_id")
+
+
 # --- Point in time ----------------------------------------------------------
 
 
@@ -174,3 +189,10 @@ def as_of(
   columns = [aggregate.over(earlier_days).alias(name) for name, aggregate in aggregates.items()]
   result = stacked.select(*keys, "race_date", "_is_target", *columns)
   return result.where(col("_is_target")).drop("_is_target")
+
+
+def lasts(*names: str, **renamed: str) -> dict[str, Column]:
+  """as_of aggregates for the latest non-null value: each name of `names`
+  from the history column of that name, each key of `renamed` from its value."""
+  sources = {**{name: name for name in names}, **renamed}
+  return {name: last(source, ignorenulls=True) for name, source in sources.items()}
