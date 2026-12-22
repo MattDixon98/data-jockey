@@ -9,7 +9,7 @@ import math
 import pytest
 from pyspark.sql.functions import col, expr, lit, to_date
 
-from conftest import FR_RACE, RACE_FILES, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_RACE, snapshot_json, table_rows
+from conftest import FR_RACE, FRATAS, RACE_FILES, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_RACE, snapshot_json, table_rows
 from data_jockey import conversions, raw_schemas
 from data_jockey.build.runner_features.draw import draw_bias, draw_history
 from data_jockey.build.runner_features.horse_history import KNOWN_RUN_COLUMNS, horse_history, known_runs, own_runs
@@ -199,7 +199,7 @@ def test_runner_features_regions(tables):
 
 def test_runner_features_ratings_compare_within_race_type(snapshot_tables):
   # Fratas: rated 115 over hurdles; last ran on the flat (76), last hurdle 112.
-  (row,) = table_rows(snapshot_tables["runner_features"], race_id=SETTLED_RACE, snapshot="t-1", horse_id=1082171)
+  (row,) = table_rows(snapshot_tables["runner_features"], race_id=SETTLED_RACE, snapshot="t-1", horse_id=FRATAS)
   assert row["official_rating"] == 115
   assert row["rating_change"] == 3
 
@@ -208,7 +208,7 @@ def test_runner_features_form_in_the_same_code(snapshot_tables):
   # Fratas in 948004 (a hurdle): last ran on the flat (3rd of 11); its known
   # jumps runs are 2nd of 20 (29 Jul 2026) and 15th of 16 (30 Jul 2025, only
   # in the t-1/today files' form).
-  (row,) = table_rows(snapshot_tables["runner_features"], race_id=SETTLED_RACE, snapshot="t-1", horse_id=1082171)
+  (row,) = table_rows(snapshot_tables["runner_features"], race_id=SETTLED_RACE, snapshot="t-1", horse_id=FRATAS)
   assert row["last_form"] == pytest.approx(2 / 10)
   assert row["switched_code"]
   assert row["code_runs"] == 2
@@ -218,7 +218,7 @@ def test_runner_features_form_in_the_same_code(snapshot_tables):
 
 def test_runner_features_lifetime_counts_leave_out_the_race(snapshot_tables):
   # Fratas: 31 runs / 6 wins in the t-1 file, 32 / 7 in the past file (it won 948004).
-  rows = {r["snapshot"]: r for r in table_rows(snapshot_tables["runner_features"], race_id=SETTLED_RACE, horse_id=1082171)}
+  rows = {r["snapshot"]: r for r in table_rows(snapshot_tables["runner_features"], race_id=SETTLED_RACE, horse_id=FRATAS)}
   for snapshot in ("t-1", "today", "past"):
     assert (rows[snapshot]["lifetime_runs"], rows[snapshot]["lifetime_wins"]) == (31, 6), snapshot
     assert rows[snapshot]["has_lifetime_stats"]

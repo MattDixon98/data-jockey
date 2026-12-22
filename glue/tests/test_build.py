@@ -13,12 +13,10 @@ import json
 import shutil
 
 import pytest
-from pyspark.sql.functions import col, count, to_date
-from pyspark.sql.functions import sum as spark_sum
+from pyspark.sql.functions import col
 
-from conftest import CARD_FILES, FIXTURES, FR_RACE, MODEL, RACE_FILES, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_RACE
+from conftest import CARD_FILES, FIXTURES, FR_RACE, FRATAS, RACE_FILES, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_RACE
 from conftest import build_tables, raw_json, snapshot_json, table_rows
-from data_jockey import build, raw_schemas
 from data_jockey.tables import TABLE_KEYS, TABLES
 
 
@@ -31,14 +29,14 @@ def test_every_table_is_built(tables):
 EMPTY_ON_FIXTURES = {"model_scorecard", "model_calibration"}
 
 
+@pytest.mark.parametrize("fixture", ["tables", "snapshot_tables"])
 @pytest.mark.parametrize("name", list(TABLE_KEYS))
-def test_keys_are_unique_and_not_null(tables, name):
-  df = tables[name]
+def test_keys_are_unique_and_not_null(request, fixture, name):
+  df = request.getfixturevalue(fixture)[name]
   keys = TABLE_KEYS[name]
-  if name not in EMPTY_ON_FIXTURES:
+  if fixture == "tables" and name not in EMPTY_ON_FIXTURES:
     assert df.count() > 0
-  null_key_conditions = [f"{key} IS NULL" for key in keys]
-  any_key_null = " OR ".join(null_key_conditions)
+  any_key_null = " OR ".join(f"{key} IS NULL" for key in keys)
   assert df.where(any_key_null).count() == 0
   assert df.select(*keys).distinct().count() == df.count()
 
@@ -176,69 +174,7 @@ def test_dimension_names(tables):
   assert tables["courses"].where("name IS NULL OR country_code IS NULL").count() == 0
 
 
-def test_latest_keeps_most_recent_copy(spark):
-  df = spark.createDataFrame(
-    [(1, "old", "2026-01-01"), (1, "new", "2026-02-01"), (2, "only", "2026-01-01")],
-    "id INT, name STRING, d STRING",
-  )
-  result = {r.id: r.name for r in build.latest(df, ["id"], [col("d").desc()]).collect()}
-  assert result == {1: "new", 2: "only"}
-
-
-def test_as_of_only_counts_earlier_days(spark):
-  history = spark.createDataFrame(
-    [
-      ("a", "2026-01-01", 1),
-      ("a", "2026-01-02", 0),
-      ("a", "2026-01-03", 1),
-      ("b", "2026-01-05", 1),
-    ],
-    "k STRING, d STRING, is_win INT",
-  ).select("k", to_date("d").alias("race_date"), "is_win")
-  targets = spark.createDataFrame(
-    [("a", "2026-01-01"), ("a", "2026-01-03"), ("a", "2026-01-10"), ("b", "2026-01-05"), ("c", "2026-01-05")],
-    "k STRING, d STRING",
-  ).select("k", to_date("d").alias("race_date"))
-
-  aggregates = {"runs": count("is_win"), "wins": spark_sum("is_win")}
-  result = build.as_of(history, targets, ["k"], aggregates).collect()
-  totals = {(r.k, str(r.race_date)): (r.runs, r.wins) for r in result}
-  assert totals == {
-    ("a", "2026-01-01"): (0, None),  # nothing earlier
-    ("a", "2026-01-03"): (2, 1),  # the 3rd itself doesn't count
-    ("a", "2026-01-10"): (3, 2),  # earlier target rows don't count as runs
-    ("b", "2026-01-05"): (0, None),  # same day only
-    ("c", "2026-01-05"): (0, None),  # no history at all
-  }
-
-
-def test_as_of_with_days_counts_only_that_window(spark):
-  history = spark.createDataFrame(
-    [("a", "2026-01-01", 1), ("a", "2026-01-08", 1), ("a", "2026-01-09", 0)],
-    "k STRING, d STRING, is_win INT",
-  ).select("k", to_date("d").alias("race_date"), "is_win")
-  targets = spark.createDataFrame([("a", "2026-01-10")], "k STRING, d STRING").select("k", to_date("d").alias("race_date"))
-  aggregates = {"runs": count("is_win"), "wins": spark_sum("is_win")}
-  (row,) = build.as_of(history, targets, ["k"], aggregates, days=2).collect()
-  assert (row.runs, row.wins) == (2, 1)  # the 8th and 9th; the 1st is outside the 2 days
-  (row,) = build.as_of(history, targets, ["k"], aggregates).collect()
-  assert (row.runs, row.wins) == (3, 2)
-
-
-def test_conform_rejects_missing_columns(spark, target_schemas):
-  df = spark.createDataFrame([(1,)], "jockey_id BIGINT")
-  with pytest.raises(ValueError, match="name"):
-    build.conform(df, target_schemas["jockeys"])
-
-
 # --- Snapshots --------------------------------------------------------------
-
-
-@pytest.mark.parametrize("name", list(TABLE_KEYS))
-def test_snapshot_keys_are_unique(snapshot_tables, name):
-  df = snapshot_tables[name]
-  keys = TABLE_KEYS[name]
-  assert df.select(*keys).distinct().count() == df.count()
 
 
 def test_past_beats_today_and_earlier_snapshots(snapshot_tables):
@@ -395,12 +331,11 @@ def test_beaten_lengths_add_up_the_gaps(tables):
 
 def test_beaten_lengths_follow_the_line_not_the_amended_result(snapshot_tables):
   """948004: Fratas was beaten a neck by Shoda and awarded the race."""
-  fratas = 1082171
   rows = snapshot_tables["runners"].where(col("race_id") == SETTLED_RACE).collect()
   beaten = {r.horse_id: r.beaten_lengths for r in rows}
   position = {r.horse_id: r.finish_position for r in rows}
   shoda = next(horse for horse, place in position.items() if place == 2)
-  assert (position[fratas], beaten[fratas]) == (1, pytest.approx(0.3))
+  assert (position[FRATAS], beaten[FRATAS]) == (1, pytest.approx(0.3))
   assert beaten[shoda] == 0.0
   # Then ¾, 5 ½, 4 ¼, 1 ½, 7 ½ further back.
   finishers = sorted(lengths for lengths in beaten.values() if lengths is not None)
@@ -409,56 +344,15 @@ def test_beaten_lengths_follow_the_line_not_the_amended_result(snapshot_tables):
 
 def test_amended_result_is_used(snapshot_tables):
   """948004: Shoda passed the post first, Fratas was awarded the race."""
-  fratas = 1082171
   past = snapshot_json(SETTLED_RACE, "past")["rides"]
   shoda = next(r for r in past if r["horse"]["name"] == "Shoda")["horse"]["horse_reference"]["id"]
 
   runners = {r["horse_id"]: r["finish_position"] for r in table_rows(snapshot_tables["runners"], race_id=SETTLED_RACE)}
-  assert runners[fratas] == 1
+  assert runners[FRATAS] == 1
   assert runners[shoda] == 2
 
-  (form,) = table_rows(snapshot_tables["horse_form"], race_id=SETTLED_RACE, horse_id=fratas)
+  (form,) = table_rows(snapshot_tables["horse_form"], race_id=SETTLED_RACE, horse_id=FRATAS)
   assert form["finish_position"] == 1
 
-  (features,) = table_rows(snapshot_tables["runner_features"], race_id=SETTLED_RACE, snapshot="past", horse_id=fratas)
+  (features,) = table_rows(snapshot_tables["runner_features"], race_id=SETTLED_RACE, snapshot="past", horse_id=FRATAS)
   assert features["finish_position"] == 1
-
-
-# --- build_all -----------------------------------------------------------
-
-
-def _plan_cutting_spy(spark, kept):
-  """A keep for build_all that runs nothing. Like a checkpoint it cuts the plan
-  (an empty table with the same columns): uncut, every table carries the whole
-  chain and analysing runner_features ran the 2 GB driver out of memory."""
-
-  def keep(df):
-    cut = spark.createDataFrame([], df.schema)
-    kept.append(cut)
-    return cut
-
-  return keep
-
-
-def test_no_models_means_no_model_odds(spark):
-  cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, CARD_FILES)
-  races = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
-  built = build.build_all(cards, races, keep=_plan_cutting_spy(spark, []))
-  assert "model_odds" not in built
-  assert "runner_features" in built
-  spark.catalog.clearCache()  # build_all registers caches even though nothing ran
-
-
-def test_build_all_keeps_every_table_others_are_built_from(spark):
-  cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, CARD_FILES)
-  races = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
-  kept = []
-  built = build.build_all(cards, races, [MODEL], keep=_plan_cutting_spy(spark, kept))
-  tables = ["horse_form", "races", "runners", "odds_snapshots", "runner_features", "model_odds", "model_value"]
-  for name in tables:
-    assert any(df is built[name] for df in kept), name
-  # Plus the source run types races are built from, the prize levels
-  # runner_features is built from, and the graded rows the scorecard and
-  # calibration share.
-  assert len(kept) == 10
-  spark.catalog.clearCache()

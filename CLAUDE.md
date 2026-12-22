@@ -262,6 +262,8 @@ GraphQL enum names. Method fields reuse one nested serializer per parent (buildi
   in Spark vs the raw JSON (a wrong name silently reads as all-NULL).
 - `test_build.py` checks every table's keys/values against the DDL and the core tables' values;
   `test_runner_features.py` the model inputs; `test_model_tables.py` model_odds/value/scorecard/calibration.
+- `test_build_utilities.py`: `latest`, `as_of`, `conform` and build_all's wiring on hand-made frames (no fixture
+  tables built).
 
 ## Conventions and gotchas
 - Import Spark functions by name (`from pyspark.sql.functions import col, when`), not

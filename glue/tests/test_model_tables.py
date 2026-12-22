@@ -7,7 +7,7 @@ import pytest
 from pyspark.sql.functions import col, expr, lit
 from pyspark.sql.functions import sum as spark_sum
 
-from conftest import MODEL, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_MODEL, US_RACE, snapshot_json
+from conftest import FRATAS, MODEL, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_MODEL, US_RACE, snapshot_json
 from data_jockey import build
 from data_jockey.build.model_odds import model_odds
 from data_jockey.build.model_scorecard import graded_view_rows, model_calibration, model_scorecard
@@ -227,9 +227,8 @@ def test_model_value_grades_every_snapshot_once_run(snapshot_tables):
   settled = {}
   for row in value.where(col("race_id") == SETTLED_RACE).collect():
     settled[(row.horse_id, row.snapshot)] = row
-  fratas = 1082171
-  assert {settled[(fratas, s)].won for s in ("t-1", "today", "past")} == {True}
-  assert settled[(fratas, "t-1")].finish_position == 1
+  assert {settled[(FRATAS, s)].won for s in ("t-1", "today", "past")} == {True}
+  assert settled[(FRATAS, "t-1")].finish_position == 1
 
   past = snapshot_json(SETTLED_RACE, "past")["rides"]
   non_runner = next(r for r in past if r["ride_status"] == "NONRUNNER")["horse"]["horse_reference"]["id"]

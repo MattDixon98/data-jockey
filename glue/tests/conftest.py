@@ -26,6 +26,8 @@ SNAPSHOT_CARD_FILES = sorted(
 
 UK_RACE, FR_RACE, US_RACE = 947829, 948441, 948466
 SETTLED_RACE, UPCOMING_RACE = 948004, 946551
+# Fratas: second past the post in 948004 and awarded the race.
+FRATAS = 1082171
 
 # The real first model (trained on races up to 2026-11-12), so its SQL inputs
 # are checked against Spark here as well as Athena in training.
