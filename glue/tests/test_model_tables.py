@@ -83,8 +83,9 @@ def test_model_inputs_run_in_spark_and_are_never_null(request, fixture):
 def test_model_odds_price_every_runner_and_sum_to_one(request, fixture):
   built = request.getfixturevalue(fixture)
   odds = built["model_odds"]
-  # Both regions have a model (conftest: MODEL, US_MODEL): every runner is priced.
-  assert odds.count() == built["runner_features"].count()
+  # UK_IRE and USA have a model (conftest: MODEL, US_MODEL): every runner of theirs is priced.
+  has_model = col("region").isin("UK_IRE", "USA")
+  assert odds.count() == built["runner_features"].where(has_model).count()
   totals = odds.groupBy("race_id", "snapshot").agg(spark_sum("model_prob").alias("total")).collect()
   assert totals and all(abs(row.total - 1.0) < 1e-9 for row in totals)
   for row in odds.collect():

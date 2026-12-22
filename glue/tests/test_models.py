@@ -40,7 +40,7 @@ def test_real_model_passes():
     (lambda m: m.update(inputs=[]), "no inputs"),
     (lambda m: m["inputs"][0].pop("weight"), "missing ['weight']"),
     (lambda m: m["inputs"][0].update(std=0.0), "std 0.0"),
-    (lambda m: m.update(region="FR"), "unknown region 'FR'"),
+    (lambda m: m.update(region="HK"), "unknown region 'HK'"),
   ],
 )
 def test_broken_models_say_what_is_wrong(break_it, message):
