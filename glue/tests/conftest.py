@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from pyspark.sql import SparkSession
+from pyspark.sql.functions import col
 
 from data_jockey import build, raw_schemas
 from data_jockey.tables import TABLES, local_ddl
@@ -11,7 +12,7 @@ from data_jockey.tables import TABLES, local_ddl
 FIXTURES = Path(__file__).parent / "fixtures"
 
 # One day's past racecard (2026-11-10) and three of its races: 947829 (UK
-# jumps), 948441 (France) and 948466 (USA). See test_build.py.
+# jumps), 948441 (France) and 948466 (USA). See test_build.py's docstring.
 RACE_FILES = sorted(FIXTURES.glob("past/races/date=2026-11-10/*.json"))
 CARD_FILES = sorted(FIXTURES.glob("past/racecards/date=2026-11-10/*.json"))
 
@@ -22,6 +23,9 @@ SNAPSHOT_RACE_FILES = sorted(
 SNAPSHOT_CARD_FILES = sorted(
   path for date in SNAPSHOT_DATES for path in FIXTURES.glob(f"*/racecards/date={date}/*.json")
 )
+
+UK_RACE, FR_RACE, US_RACE = 947829, 948441, 948466
+SETTLED_RACE, UPCOMING_RACE = 948004, 946551
 
 # The real first model (trained on races up to 2026-11-12), so its SQL inputs
 # are checked against Spark here as well as Athena in training.
@@ -90,3 +94,20 @@ def tables(spark, target_schemas):
 @pytest.fixture(scope="session")
 def snapshot_tables(spark, target_schemas):
   return build_tables(spark, target_schemas, SNAPSHOT_CARD_FILES, SNAPSHOT_RACE_FILES)
+
+
+def raw_json(race_id):
+  return json.loads(next(f for f in RACE_FILES if f.stem == str(race_id)).read_text())
+
+
+def snapshot_json(race_id, snapshot):
+  suffix = "" if snapshot in ("past", "today") else f"-{snapshot}"
+  phase = "future" if snapshot.startswith("t-") else snapshot
+  (path,) = FIXTURES.glob(f"{phase}/races/*/{race_id}{suffix}.json")
+  return json.loads(path.read_text())
+
+
+def table_rows(df, **where):
+  for column, value in where.items():
+    df = df.where(col(column) == value)
+  return [r.asDict() for r in df.collect()]

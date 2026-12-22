@@ -34,7 +34,8 @@ from data_jockey.build.odds_history import odds_history
 from data_jockey.build.odds_snapshots import odds_snapshots
 from data_jockey.build.prizes import prizes
 from data_jockey.build.races import races, source_run_types
-from data_jockey.build.runner_features import prize_levels, runner_features
+from data_jockey.build.runner_features import runner_features
+from data_jockey.build.runner_features.horse_history import prize_levels
 from data_jockey.build.runners import runners
 from data_jockey.build.speed_figures import with_speed_figures, with_standard_times
 from data_jockey.build.trainers import trainers

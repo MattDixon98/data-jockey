@@ -156,7 +156,7 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
   Native Spark functions only, **no Python UDFs**. Unparseable/empty/"unknown" values become NULL, never an error.
 - [build/](glue/data_jockey/build/): the transform step, pure DataFrame transformations, **no I/O**.
   One module per table (`races.py`, `runners.py`…, each with `select_<table>_columns()` and the
-  table function); shared helpers (`latest`, `conform`, snapshot picking, `from_past`, flattening
+  table function; `runner_features/` is a package: targets, horse_history, riders, draw); shared helpers (`latest`, `conform`, snapshot picking, `from_past`, flattening
   via `meetings_flat`/`card_races`/`rides`) live in `utilities.py`; `speed_figures.py` adds columns to two tables
   (races' standard times + going allowance, runners' `speed_figure`; earlier-month standards). A new table = a new module plus
   an entry in `build_all()` in `__init__.py`. `build_all()` first keeps only each race's most trusted file
@@ -255,11 +255,12 @@ GraphQL enum names. Method fields reuse one nested serializer per parent (buildi
   unplaced positions missing), 948466 (USA); and every snapshot of 948004 (2026-11-12: t-1, today,
   past) and 946551 (2026-11-14: t-3, t-2, t-1, four entries dropped by t-1), with their racecards.
 - `conftest.py` provides session-scoped fixtures: a local `spark` (UTC timezone), `target_schemas`, and every
-  table built from the fixtures once (`tables`, `snapshot_tables`, via `build_tables()`), shared by
-  `test_build.py` and `test_serving.py`.
+  table built from the fixtures once (`tables`, `snapshot_tables`, via `build_tables()`), plus the race ids and
+  `table_rows()`/`snapshot_json()` helpers, shared by every test file.
 - `test_schemas.py` guards against misspelt schema fields by comparing non-null counts
   in Spark vs the raw JSON (a wrong name silently reads as all-NULL).
-- `test_build.py` builds every table from fixtures and checks keys/values against the DDL.
+- `test_build.py` checks every table's keys/values against the DDL and the core tables' values;
+  `test_runner_features.py` the model inputs; `test_model_tables.py` model_odds/value/scorecard/calibration.
 
 ## Conventions and gotchas
 - Import Spark functions by name (`from pyspark.sql.functions import col, when`), not

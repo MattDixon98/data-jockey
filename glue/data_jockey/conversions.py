@@ -446,6 +446,19 @@ def non_finisher_reason(casualty: Column) -> Column:
   return empty_to_null(reason)
 
 
+def form_score(position: Column, field_size: Column, non_finisher_reason: Column) -> Column:
+  """How a run finished: 0 = won, 1 = last or didn't finish, scaled by field
+  size in between; NULL with no placing (or a field of one)."""
+  did_not_finish = position.isNull() & non_finisher_reason.isNotNull()
+  has_placing = position.isNotNull() & (field_size > 1)
+  share_beaten = least((position - 1) / (field_size - 1), lit(1.0))
+  return (
+    when(did_not_finish, lit(1.0))
+    .when(has_placing, share_beaten)
+    .otherwise(lit(None))
+  )
+
+
 def race_class(value: Column) -> Column:
   """'4' -> 4. UK/Irish classes run 1-7; '' (unclassified) and anything
   else (French races carry codes like '18' or '34392' here) -> NULL."""

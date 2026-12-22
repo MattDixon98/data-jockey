@@ -1,6 +1,6 @@
 """The serving snapshot: the modelled regions' races (UK/IRE, USA) and the SQLite file the website reads.
 
-Uses the same built tables as test_build.py: 2026-11-10 has one UK race
+Uses the same built tables as the other test files (conftest.py): 2026-11-10 has one UK race
 (947829) and two abroad (948441 France, 948466 USA); the snapshot fixtures
 (948004 Thurles, 946551 UK) have model rows.
 """

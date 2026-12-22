@@ -216,7 +216,7 @@ TABLES: dict[str, str] = {
       PARTITIONED BY (months(race_date))
   """,
   # Model inputs for every UK/IRE runner at every snapshot, built only from
-  # races before the race day (see build/runner_features.py). Feature
+  # races before the race day (see build/runner_features/). Feature
   # columns are never NULL: gaps get a neutral value and a flag.
   "runner_features": """
       CREATE TABLE IF NOT EXISTS {db}.runner_features (
