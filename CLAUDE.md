@@ -151,7 +151,8 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
   via `staging.parse_staged()`, which gives the same rows (`tests/test_staging.py` checks it on every fixture).
   Only fields the tables use. Types follow the **real files**, not the TS models in
   `crawlers/src/models` (they disagree, e.g. `official_rating`/`bha` are numbers).
-- [conversions.py](glue/data_jockey/conversions.py): pure Spark `Column → Column` functions
+- [conversions/](glue/data_jockey/conversions/): pure Spark `Column → Column` functions, one module per subject
+  (parsing, odds, comments, measures, races), all re-exported as `conv.<name>`
   (odds → decimal, distance → yards, st-lb → lbs, time → seconds, HTML stripping…).
   Native Spark functions only, **no Python UDFs**. Unparseable/empty/"unknown" values become NULL, never an error.
 - [build/](glue/data_jockey/build/): the transform step, pure DataFrame transformations, **no I/O**.
