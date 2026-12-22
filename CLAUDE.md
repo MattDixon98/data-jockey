@@ -38,7 +38,7 @@ npm run deploy             # typecheck + sam build + sam deploy (profile data-jo
 ```bash
 pip install -r requirements-dev.txt     # pyspark==3.5.4 + pytest; needs Java for Spark
 pytest                                  # all tests (pytest.ini sets testpaths=tests, pythonpath=.)
-pytest tests/test_build.py -k runners   # single test / subset
+pytest tests/test_runner_features.py -k lifetime   # single test / subset
 python scripts/run_local.py <raw dir containing past/ today/ future/> [out dir]   # full build on real data → Parquet + SQLite snapshot
 ./scripts/deploy.sh                     # sam deploy + upload data_jockey.zip (don't run sam deploy alone)
 aws glue start-job-run --job-name data-jockey-rebuild-clean-tables --profile data-jockey --region eu-west-2

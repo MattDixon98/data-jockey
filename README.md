@@ -67,18 +67,18 @@ based on past performance.
 
 ## Status
 
-- ✅ Daily crawling to S3, deployed on AWS, with three months of history backfilled
+- ✅ Daily crawling to S3, deployed on AWS, with UK and Irish history backfilled to August 2023 (US from August 2026)
 - ✅ Glue processing into Iceberg tables, rebuilt daily and queryable in Athena
 - ✅ Odds snapshots: every crawl of a race kept, so odds movement can be tracked
-- ✅ Win-odds model: 29 inputs (career record, form, ratings, connections), trained weekly and promoted only when it beats the current inputs on held-out
+- ✅ Win-odds model: 35 inputs (career record, form, ratings, prize-money class, connections), one model per region, trained weekly and promoted only when it beats the current inputs on held-out
   weeks, pricing every runner daily, with an out-of-sample scorecard and daily top-pick ROI against the market
   favourite
   - ✅ Undervalued rule: strong chances at 5/1 or shorter (27 Nov), which broke even over the first 449
     out-of-sample races where the first rule lost 32%; no edge over the market yet
   - 🚧 Blend of our odds with the market's: built and fitted weekly, switches on automatically once it has 1,000
     out-of-sample races and beats the market on the later ones (expected January)
-  - 🚧 Draw bias, jockey/trainer recent form and the source's race-morning flags: built, not yet better than noise
-    with three and a half months of data; retried as history grows
+  - 🚧 Draw bias and jockey/trainer recent form: built, still no better than noise on three years of history;
+    the source's race-morning flags only exist in live crawls, so they're retried as those build up
 - ✅ Daily SQLite snapshot for the website, with Django models reading it read-only
 - ✅ REST API (OpenAPI docs, HTTP caching, rate limiting) and a GraphQL API serving the daily data
 - ✅ Website live at [mattdixon.uk](https://mattdixon.uk): today's races, our odds and picks, and a track record

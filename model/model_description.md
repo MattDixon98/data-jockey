@@ -37,7 +37,7 @@ race data (collected daily) → clean tables → runner features ──► train
 
 ## 1. Features
 
-Each runner is described by 36 **features** (the model's inputs, `data_jockey_model/inputs.py`), built from
+Each runner is described by 35 **features** (the model's inputs, `data_jockey_model/inputs.py`), built from
 the `runner_features` table:
 
 | Group | Feature | What it is |
@@ -57,8 +57,7 @@ the `runner_features` table:
 | | `no_beaten_lengths` | 1 if none of its known runs has a beaten distance (only races we've collected have them) |
 | | `log_recent_sp_prob` | ln(1 / SP), averaged over its last 3 runs: how highly the market rated it recently |
 | | `no_sp_history` | 1 if none of its known runs has an SP |
-| Class | `class_drop` | This race's class minus its last run's (class 1 is the top, so above 0 = down in class) |
-| | `no_class_change` | 1 if this race or its last run has no class (most Irish races); `class_drop` is 0 then |
+| Class | `prize_drop` | Its last run's prize level minus this race's, so above 0 = down in grade (a race's prize level is ln of its winner's prize against the median for its country, currency and year: it covers Irish and overseas races, which mostly have no class); 0 if either is unknown |
 | Record | `horse_win_rate` | Its win rate over the runs we've seen, shrunk (prior of 3 runs) |
 | | `log_horse_runs` | ln(1 + runs we've seen) |
 | | `lifetime_win_rate` | Its career win rate from the source's own counts, shrunk the same way |
@@ -169,7 +168,7 @@ split:
 | Races | Used for |
 |---|---|
 | The first 3 weeks of data | Nothing (see below) |
-| Everything in between (train; ~6 weeks on 27 Nov, growing) | Fitting the weights |
+| Everything in between (train; most of the history, about three years for UK/Irish races) | Fitting the weights |
 | The 2 weeks after that (validation) | Tuning the penalty strength |
 | The latest 12 weeks (test) | Measuring performance on races it never trained on |
 
@@ -177,8 +176,9 @@ split:
 random split would let it train on later races and be tested on earlier ones, which flatters it.
 
 **Warm-up period.** Horse history arrives with the race data, going back years, but jockey and trainer win
-rates are built from our own collected races, which start on 11 Aug 2026. In the first weeks almost every
-jockey sits at the 10% prior, so those weeks would teach the model that jockeys don't matter; they're left out.
+rates are built from our own collected races, which start in August 2023 for UK/Irish races and August 2026 for
+US ones. In a region's first weeks almost every jockey sits at the 10% prior, so those weeks would teach the
+model that jockeys don't matter; each region's are left out.
 
 **Refit and promotion.** Each run's model is compared with the one in use on the same test weeks, and the
 better is kept. The one in use isn't scored with its saved weights, which may have seen those weeks: its
