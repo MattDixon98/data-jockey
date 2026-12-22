@@ -6,10 +6,11 @@ up (backend: `manage.py fetch_snapshot`). Django opens it read-only, so the
 file is rebuilt from scratch each day and never changed in place.
 
 Two steps, kept apart like the rest of the package:
-- `uk_ire_tables()`: pure DataFrame transformations. Only UK/IRE races and
-  what hangs off them (runners, prizes, odds, model rows, the horses, jockeys
-  and trainers that ran in them, and those horses' form, which can include
-  races abroad). The model scorecard and calibration are already UK/IRE only.
+- `site_tables()`: pure DataFrame transformations. Only the races of the
+  regions we model (conversions.MODEL_REGIONS: UK/IRE and the USA) and what
+  hangs off them (runners, prizes, odds, model rows, the horses, jockeys and
+  trainers that ran in them, and those horses' form, which can include races
+  elsewhere). The model scorecard and calibration cover only modelled regions already.
   runner_features (model inputs) is left out: the site shows model_value.
 - `write_sqlite()`: writes the DataFrames to a local SQLite file.
 
@@ -38,7 +39,7 @@ from pyspark.sql.types import (
   ShortType,
 )
 
-from data_jockey.conversions import UK_IRE_COUNTRY_CODES
+from data_jockey.conversions import MODEL_REGIONS
 from data_jockey.tables import TABLE_KEYS
 
 # Bump when the snapshot's layout changes in a way the site has to know about.
@@ -63,7 +64,7 @@ SERVED_TABLES = [
   "model_calibration",
 ]
 
-# Tables whose rows belong to one race: kept when the race is UK/IRE.
+# Tables whose rows belong to one race: kept when the race is.
 RACE_TABLES = ["runners", "prizes", "odds_snapshots", "odds_history", "model_odds", "model_value"]
 
 # Secondary indexes (the primary key already covers lookups on its first column).
@@ -81,12 +82,17 @@ INDEXES: dict[str, list[list[str]]] = {
 INSERT_BATCH = 5000
 
 
-def uk_ire_tables(tables: dict[str, DataFrame]) -> dict[str, DataFrame]:
-  """The served tables, cut down to UK/IRE racing. Takes every clean table by name (runner_features isn't needed)."""
-  is_uk_ire = col("country_code").isin(UK_IRE_COUNTRY_CODES)
+# Countries whose races the site shows: every modelled region's.
+SITE_COUNTRY_CODES = [code for codes in MODEL_REGIONS.values() for code in codes]
 
-  courses = tables["courses"].where(is_uk_ire)
-  races = tables["races"].where(is_uk_ire)
+
+def site_tables(tables: dict[str, DataFrame]) -> dict[str, DataFrame]:
+  """The served tables, cut down to the modelled regions' racing. Takes every
+  clean table by name (runner_features isn't needed)."""
+  is_served = col("country_code").isin(SITE_COUNTRY_CODES)
+
+  courses = tables["courses"].where(is_served)
+  races = tables["races"].where(is_served)
   race_ids = races.select("race_id")
 
   served = {

@@ -1,4 +1,4 @@
-"""The serving snapshot: UK/IRE filtering and the SQLite file the website reads.
+"""The serving snapshot: the modelled regions' races (UK/IRE, USA) and the SQLite file the website reads.
 
 Uses the same built tables as test_build.py: 2026-11-10 has one UK race
 (947829) and two abroad (948441 France, 948466 USA); the snapshot fixtures
@@ -12,7 +12,6 @@ import pytest
 from pyspark.sql.functions import col
 
 from data_jockey import serving
-from data_jockey.conversions import UK_IRE_COUNTRY_CODES
 from data_jockey.tables import TABLE_KEYS, ddl_columns
 
 UK_RACE, FR_RACE, US_RACE = 947829, 948441, 948466
@@ -25,13 +24,13 @@ def _ids(df, column):
 
 @pytest.fixture(scope="module")
 def served(tables):
-  return serving.uk_ire_tables(tables)
+  return serving.site_tables(tables)
 
 
 @pytest.fixture(scope="module", params=["tables", "snapshot_tables"])
 def snapshot_file(request, tmp_path_factory):
   """A SQLite snapshot of each set of fixture tables, with its served DataFrames and row counts."""
-  served = serving.uk_ire_tables(request.getfixturevalue(request.param))
+  served = serving.site_tables(request.getfixturevalue(request.param))
   path = tmp_path_factory.mktemp("serving") / "data_jockey.sqlite3"
   counts = serving.write_sqlite(served, str(path), BUILT_AT)
   connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
@@ -39,17 +38,18 @@ def snapshot_file(request, tmp_path_factory):
   connection.close()
 
 
-def test_only_uk_ire_races(tables, served):
+def test_only_modelled_regions_races(tables, served):
   assert _ids(tables["races"], "race_id") >= {UK_RACE, FR_RACE, US_RACE}
-  assert _ids(served["races"], "race_id") == {UK_RACE}
-  assert _ids(served["courses"], "country_code") <= set(UK_IRE_COUNTRY_CODES)
+  assert _ids(served["races"], "race_id") == {UK_RACE, US_RACE}
+  assert _ids(served["courses"], "country_code") <= set(serving.SITE_COUNTRY_CODES)
+  assert "USA" in _ids(served["courses"], "country_code")
 
 
 @pytest.mark.parametrize("name", serving.RACE_TABLES)
 def test_race_tables_follow_the_races(tables, served, name):
   kept = served[name]
-  assert _ids(kept, "race_id") <= {UK_RACE}
-  expected = tables[name].where(col("race_id") == UK_RACE).count()
+  assert _ids(kept, "race_id") <= {UK_RACE, US_RACE}
+  expected = tables[name].where(col("race_id").isin(UK_RACE, US_RACE)).count()
   assert kept.count() == expected
 
 
@@ -69,7 +69,7 @@ def test_horse_form_keeps_runs_abroad(tables, served):
   assert form.count() == expected > 0
 
 
-def test_meetings_only_at_uk_ire_courses(served):
+def test_meetings_only_at_served_courses(served):
   assert _ids(served["meetings"], "course_id") <= _ids(served["courses"], "course_id")
   assert served["meetings"].count() > 0
 
@@ -124,7 +124,7 @@ def test_values_are_stored_as_sqlite_types(snapshot_file):
 
 def test_model_rows_are_exported(request):
   """The snapshot fixtures have model rows (the standard ones are all in sample)."""
-  served = serving.uk_ire_tables(request.getfixturevalue("snapshot_tables"))
+  served = serving.site_tables(request.getfixturevalue("snapshot_tables"))
   assert served["model_odds"].count() > 0
   assert served["model_value"].count() > 0
 

@@ -80,7 +80,7 @@ TABLES: dict[str, str] = {
           betting_forecast        STRING  COMMENT 'Race-morning forecast line, from the latest pre-race crawl; NULL if never crawled before the race',
           verdict                 STRING  COMMENT 'Racecard verdict, HTML stripped',
           snapshot                STRING  COMMENT 'Crawl the row is from: past, today, t-1, t-2 or t-3',
-          race_type               STRING  COMMENT 'FLAT, HURDLE, CHASE or N_H_FLAT, from the race name; NULL outside UK/IRE',
+          race_type               STRING  COMMENT 'FLAT, HURDLE, CHASE, N_H_FLAT or TROT (French trotting), from the race name',
           standard_time_seconds   DOUBLE  COMMENT 'Median winning time over this course, surface, race type and distance in earlier months; NULL with under 10 races',
           going_allowance         DOUBLE  COMMENT 'Seconds per furlong the meeting ran slower than standard (< 0 = faster), median of its races; NULL with under 3 or a time 20%+ off standard'
       ) USING iceberg
@@ -231,7 +231,7 @@ TABLES: dict[str, str] = {
           race_type           STRING,
           has_handicap        BOOLEAN COMMENT 'Weights set to even out ratings; FALSE if unknown',
           distance_band       STRING  COMMENT 'e.g. 9-11f',
-          going_group         STRING  COMMENT 'FIRM, GOOD, GOOD_TO_SOFT, SOFT, HEAVY, STANDARD; NULL if unknown',
+          going_group         STRING  COMMENT 'FIRM, GOOD, GOOD_TO_SOFT, SOFT, HEAVY, STANDARD, DIRT_FAST, DIRT_WET; NULL if unknown',
           field_size          INT     COMMENT 'Runners at this snapshot',
           official_rating     INT,
           rating_diff         DOUBLE  COMMENT 'Rating minus the field average; 0 if unrated',
@@ -315,7 +315,11 @@ TABLES: dict[str, str] = {
           headgear_off        BOOLEAN COMMENT 'No headgear now, some at its last run',
           headgear_changed    BOOLEAN COMMENT 'Headgear different from its last run (incl. on and off)',
           jockey_upgrade      DOUBLE  COMMENT 'Jockey win rate minus the last run jockey rate as of today; 0 if the same jockey',
-          trainer_upgrade     DOUBLE  COMMENT 'Trainer win rate minus the last run trainer rate as of today; 0 if the same trainer'
+          trainer_upgrade     DOUBLE  COMMENT 'Trainer win rate minus the last run trainer rate as of today; 0 if the same trainer',
+          prize_level         DOUBLE  COMMENT 'ln(winner prize / median winner prize for its area and year): class from prize money; NULL if none',
+          has_prize_change    BOOLEAN COMMENT 'This race and its last run with one both have a prize_level',
+          prize_drop          DOUBLE  COMMENT 'Last run prize_level minus this race: > 0 = down in grade; 0 if unknown',
+          region              STRING  COMMENT 'UK_IRE or USA: each region has its own model'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
@@ -337,7 +341,8 @@ TABLES: dict[str, str] = {
           model_odds_decimal  DOUBLE  COMMENT '1 / model_prob (stake included)',
           model_odds          STRING  COMMENT 'Nearest standard bookmaker price, e.g. 10/3, Evens',
           model_rank          INT     COMMENT '1 = our favourite in the race at this snapshot',
-          field_size          INT     COMMENT 'Runners the probability is shared across'
+          field_size          INT     COMMENT 'Runners the probability is shared across',
+          region              STRING  COMMENT 'UK_IRE or USA: the region whose model priced it'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
@@ -368,13 +373,14 @@ TABLES: dict[str, str] = {
           finish_position     INT,
           blend_version       STRING  COMMENT 'Which blend (model/blend.json) gave blended_prob; NULL without one',
           blended_prob        DOUBLE  COMMENT 'Our probability and the market probability combined, sums to 1 per race and snapshot; the flag uses it when set',
-          blended_expected_value DOUBLE COMMENT 'blended_prob x market decimal odds - 1'
+          blended_expected_value DOUBLE COMMENT 'blended_prob x market decimal odds - 1',
+          region              STRING  COMMENT 'UK_IRE or USA; the blend is UK_IRE only'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
   # How good our odds and undervalued picks have been, out of sample (see
   # build/model_scorecard.py). One row per view (after_race = vs SP on the
-  # final field, site_pick = the race-morning flag), period and race group.
+  # final field, site_pick = the race-morning flag), period, race group and region.
   "model_scorecard": """
       CREATE TABLE IF NOT EXISTS {db}.model_scorecard (
           view                  STRING  COMMENT 'after_race (vs SP) or site_pick (race-morning row, else t-1)',
@@ -411,7 +417,8 @@ TABLES: dict[str, str] = {
           moved_our_way_z         DOUBLE  COMMENT '(moved_our_way - 0.5) / its standard error; above ~2 is unlikely to be luck',
           open_moved_runners      BIGINT  COMMENT 'site_pick: runners we disagreed with the on-course opening show about whose price moved by SP',
           open_moved_our_way      DOUBLE  COMMENT 'Share of open_moved_runners that moved our way; 0.5 = nothing the on-course market lacks',
-          open_moved_our_way_z    DOUBLE  COMMENT '(open_moved_our_way - 0.5) / its standard error'
+          open_moved_our_way_z    DOUBLE  COMMENT '(open_moved_our_way - 0.5) / its standard error',
+          region                  STRING  COMMENT 'all, UK_IRE or USA (each graded by its own models)'
       ) USING iceberg
   """,
   # Calibration, all time: runners grouped by the probability we (or the
@@ -424,7 +431,8 @@ TABLES: dict[str, str] = {
           band_label    STRING,
           runners       BIGINT,
           predicted     DOUBLE  COMMENT 'Average probability given',
-          actual        DOUBLE  COMMENT 'Share that won'
+          actual        DOUBLE  COMMENT 'Share that won',
+          region        STRING  COMMENT 'all, UK_IRE or USA'
       ) USING iceberg
   """,
 }
@@ -446,8 +454,8 @@ TABLE_KEYS: dict[str, list[str]] = {
   "runner_features": ["ride_id", "snapshot"],
   "model_odds": ["ride_id", "snapshot"],
   "model_value": ["ride_id", "snapshot"],
-  "model_scorecard": ["view", "period_type", "period", "race_group"],
-  "model_calibration": ["view", "source", "band"],
+  "model_scorecard": ["view", "period_type", "period", "race_group", "region"],
+  "model_calibration": ["view", "source", "band", "region"],
 }
 
 

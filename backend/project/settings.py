@@ -77,7 +77,7 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "project.wsgi.application"
 
-# The serving snapshot: the clean tables (UK/IRE) as one SQLite file, rebuilt
+# The serving snapshot: the clean tables (UK/IRE and US races) as one SQLite file, rebuilt
 # daily by the Glue job (glue/data_jockey/serving.py) and swapped in on the
 # server by `manage.py fetch_snapshot` (an atomic rename, so no restart).
 # A relative DATA_JOCKEY_SNAPSHOT is taken from backend/.
@@ -165,7 +165,7 @@ REST_FRAMEWORK = {
 SPECTACULAR_SETTINGS = {
   "TITLE": "Data Jockey API",
   "DESCRIPTION": (
-    "UK/IRE horse racing: racecards, results, prices at each crawl, our own fair win odds and "
+    "UK, Irish and US horse racing: racecards, results, prices at each crawl, our own fair win odds and "
     "the undervalued flags, and the model's track record. Read-only; the data is rebuilt once a day. "
     "The same data is available as GraphQL at /graphql/. "
     f"Rate limited per IP address ({API_RATE_LIMIT}): over that, 429 Too Many Requests with a "

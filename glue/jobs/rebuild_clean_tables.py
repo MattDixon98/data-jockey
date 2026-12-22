@@ -11,11 +11,12 @@ to be added to the live table with ALTER TABLE ... ADD COLUMNS, and the job
 fails until it is.
 
 model_odds is priced with the promoted win-odds models the training job
-publishes under --model_location (promoted/*.json and current.json). If they
-can't be loaded, every other table is still rebuilt, model_odds keeps its
-previous rows, and the job fails at the end saying why.
+publishes under --model_location (promoted/*.json and current.json, in each
+region's folder: UK/IRE at the top, usa/). If they can't be loaded, every
+other table is still rebuilt, model_odds keeps its previous rows, and the job
+fails at the end saying why.
 
-Last, it writes the serving snapshot: the UK/IRE rows of the tables the website
+Last, it writes the serving snapshot: the UK/IRE and US rows of the tables the website
 uses, read back from Iceberg as committed, as one SQLite file
 (data_jockey.serving), uploaded to --snapshot_location for the web server to
 pick up. It's written even when model_odds failed, so results and racecards
@@ -40,7 +41,7 @@ from pyspark.context import SparkContext
 from pyspark.sql.functions import lit
 
 from data_jockey import build, raw_schemas, serving, staging
-from data_jockey.models import ModelError, check_blend, usable_models
+from data_jockey.models import MODEL_FOLDERS, ModelError, check_blend, model_region, usable_models
 from data_jockey.tables import TABLES, ddl_columns
 
 CATALOG = "glue_catalog"
@@ -66,27 +67,35 @@ COMPACT_ABOVE_FILES = 50
 COMPACT_TARGET_BYTES = 32 * 1024 * 1024
 
 def read_models(location: str) -> list[dict]:
-  """Every promoted model under `location` (s3://bucket/model/): promoted/*.json plus current.json, checked and ordered."""
+  """Every promoted model under `location` (s3://bucket/model/), each region's
+  from its folder (MODEL_FOLDERS): promoted/*.json plus current.json, checked
+  and ordered. A region with no model yet isn't priced."""
   bucket, prefix = location[len("s3://"):].split("/", 1)
   s3 = boto3.client("s3")
 
-  keys = [f"{prefix}current.json"]
-  for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=f"{prefix}promoted/"):
-    for item in page.get("Contents", []):
-      if item["Key"].endswith(".json"):
-        keys.append(item["Key"])
-
   documents = {}
-  for key in keys:
-    source = f"s3://{bucket}/{key}"
-    try:
-      body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
-    except s3.exceptions.NoSuchKey:
-      continue
-    try:
-      documents[source] = json.loads(body)
-    except json.JSONDecodeError as error:
-      raise ModelError(f"{source}: not valid JSON ({error})")
+  for region, folder in MODEL_FOLDERS.items():
+    region_prefix = f"{prefix}{folder}"
+    keys = [f"{region_prefix}current.json"]
+    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=f"{region_prefix}promoted/")
+    for page in pages:
+      for item in page.get("Contents", []):
+        if item["Key"].endswith(".json"):
+          keys.append(item["Key"])
+
+    for key in keys:
+      source = f"s3://{bucket}/{key}"
+      try:
+        body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+      except s3.exceptions.NoSuchKey:
+        continue
+      try:
+        model = json.loads(body)
+      except json.JSONDecodeError as error:
+        raise ModelError(f"{source}: not valid JSON ({error})")
+      if model_region(model) != region:
+        raise ModelError(f"{source}: a {model_region(model)} model in the {region} folder")
+      documents[source] = model
   return usable_models(documents)
 
 
@@ -224,7 +233,7 @@ models = None
 model_error = None
 try:
   models = read_models(args["model_location"])
-  print(f"Models: {[model['version'] for model in models]}")
+  print(f"Models: {[(model_region(model), model['version']) for model in models]}")
 except (ModelError, ClientError) as error:
   model_error = error
   print(f"Models not loaded, model_odds will be skipped: {error}")
@@ -270,7 +279,7 @@ for name, df in build.build_all(racecards, races, models, keep=build.checkpoint,
 committed_tables = {}
 for name in TABLES:
   committed_tables[name] = spark.table(f"{db}.{name}")
-served = serving.uk_ire_tables(committed_tables)
+served = serving.site_tables(committed_tables)
 
 built_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 

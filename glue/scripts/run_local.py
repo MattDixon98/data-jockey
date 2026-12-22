@@ -100,8 +100,8 @@ def main(raw_dir: str, out_dir: str, model_files: list[str], blend_file: str | N
 
   snapshot = out / "data_jockey.sqlite3"
   built_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-  counts = serving.write_sqlite(serving.uk_ire_tables(written_tables), str(snapshot), built_at)
-  print(f"\nSQLite snapshot (UK/IRE only): {snapshot}, {snapshot.stat().st_size / 1e6:.1f} MB")
+  counts = serving.write_sqlite(serving.site_tables(written_tables), str(snapshot), built_at)
+  print(f"\nSQLite snapshot (UK/IRE and US): {snapshot}, {snapshot.stat().st_size / 1e6:.1f} MB")
   for name, rows in counts.items():
     print(f"  {name:17} {rows:>9,} rows")
 

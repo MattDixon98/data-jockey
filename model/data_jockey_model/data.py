@@ -28,11 +28,14 @@ def input_aliases(*input_sets: dict[str, str]) -> dict[str, str]:
   return aliases
 
 
-def training_query(database: str, aliases: dict[str, str]) -> str:
-  """Past-snapshot runners of complete races, with every input and SP.
+def training_query(database: str, aliases: dict[str, str], regions: tuple[str, ...] = ("UK_IRE",)) -> str:
+  """Past-snapshot runners of complete races in the given regions
+  (runner_features.region: UK_IRE is the live model, USA a trial), with every
+  input, the region and SP.
 
   The inputs are evaluated against runner_features alone (inside the CTE), so
   their column names can't clash with races or runners columns."""
+  region_list = ", ".join(f"'{region}'" for region in regions)
   input_columns = ",\n    ".join(f"CAST({sql} AS DOUBLE) AS {alias}" for sql, alias in aliases.items())
   return f"""
 WITH features AS (
@@ -41,9 +44,10 @@ WITH features AS (
     race_id,
     race_date,
     finish_position,
+    region,
     {input_columns}
   FROM {database}.runner_features
-  WHERE snapshot = 'past'
+  WHERE snapshot = 'past' AND region IN ({region_list})
 )
 SELECT
   features.*,

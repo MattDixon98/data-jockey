@@ -123,7 +123,9 @@ class ListTests(QueryTestCase):
     self.assertIn("Search for at least 3 characters", self.errors('{ horses(name: "fr") { totalCount } }'))
 
   def test_track_record(self):
-    data = self.query('{ scorecard(view: "after_race") { bets } calibration { bandLabel } snapshotInfo { formatVersion } }')
+    data = self.query(
+      '{ scorecard(view: "after_race", region: "all") { bets } calibration { bandLabel } snapshotInfo { formatVersion } }'
+    )
     self.assertEqual(data, {"scorecard": [{"bets": 10}], "calibration": [{"bandLabel": "0-5%"}], "snapshotInfo": {"formatVersion": 1}})
 
 

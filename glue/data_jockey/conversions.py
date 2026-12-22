@@ -139,10 +139,15 @@ DISTANCE_BANDS = [
   (4950, "19-22f"),
 ]
 LONGEST_DISTANCE_BAND = "23f+"
-# going_shortcode -> going group. Yielding is Ireland's word for good to soft.
+# going_shortcode -> going group. The source gives every country the same codes
+# (French "Very Soft" and Irish "Yielding to Soft" come as SFT). Yielding is
+# Ireland's word for good to soft. FST and SLP are dirt words (US, UAE; also US
+# turf races moved to the dirt); a dirt track called Good or Firm keeps the turf
+# group, as form rows have no surface to tell them apart.
 GOING_GROUPS = {
   "HRD": "FIRM",
   "FRM": "FIRM",
+  "FM": "FIRM",
   "GF": "FIRM",
   "GD": "GOOD",
   "GS": "GOOD_TO_SOFT",
@@ -153,14 +158,25 @@ GOING_GROUPS = {
   "STF": "STANDARD",
   "STS": "STANDARD",
   "SLW": "STANDARD",
+  "FST": "DIRT_FAST",
+  "SLP": "DIRT_WET",
 }
 
 # Courses' country short_name for Great Britain and Ireland.
 UK_IRE_COUNTRY_CODES = ["ENG", "Scot", "Wale", "Nort", "Eire"]
+# The regions runner_features covers, each with its own model (models.MODEL_FOLDERS)
+# and served on the site. Other countries have too few races.
+MODEL_REGIONS = {
+  "UK_IRE": UK_IRE_COUNTRY_CODES,
+  "USA": ["USA"],
+}
 # The last race-type word in a race name. Greedy `.*` makes it the last one, so
 # a sponsor's word earlier in the name doesn't count. "Flat Race" is how Irish
 # bumpers are named ("(Pro/Am) Flat Race"); flat-season races carry no type word.
 RACE_TYPE_PATTERN = r"(?i)^.*\b(hurdles?|(?:steeple)?chase|flat race|(?:n\.?h\.?|national hunt) flat|bumper)\b"
+# French trotting races carry the discipline as its own " - " part of the name:
+# "Prix De Marans - Monte", "Prix De Vaumas - Attele - Group 3". Not "Boadilla Del Monte".
+TROT_PATTERN = r"(?i)\s-\s(attel[eé]|mont[eé])\b"
 
 # Verdicts only use <b>, <p>, <ol> and <li> and (so far) no entities; these
 # cover the common ones in case that changes.
@@ -452,7 +468,8 @@ def distance_band(yards: Column) -> Column:
 
 
 def going_group(going_shortcode: Column) -> Column:
-  """going_shortcode -> FIRM, GOOD, GOOD_TO_SOFT, SOFT, HEAVY or STANDARD (all-weather); dirt codes (FST, SLP) and anything unknown -> NULL."""
+  """going_shortcode -> FIRM, GOOD, GOOD_TO_SOFT, SOFT, HEAVY, STANDARD (all-weather),
+  DIRT_FAST or DIRT_WET (GOING_GROUPS); anything unknown -> NULL."""
   code = upper(trim(going_shortcode))
   group = when(code.isNull(), lit(None))
   for shortcode, name in GOING_GROUPS.items():
@@ -460,21 +477,23 @@ def going_group(going_shortcode: Column) -> Column:
   return group.otherwise(lit(None))
 
 
-def race_type(name: Column, country_code: Column) -> Column:
-  """UK/Irish race type from the race name, the source has no field for it:
+def race_type(name: Column) -> Column:
+  """Race type from the race name, the source has no field for it:
   '... Handicap Hurdle' -> HURDLE, '... Novices' Chase' -> CHASE,
   '... Open NH Flat Race' / '... (Pro/Am) Flat Race' -> N_H_FLAT, no type word
-  -> FLAT. Same values as horse_form.run_type. NULL outside UK/Ireland, where
-  names don't follow these words (French trotting races, US 'Race 1 - Claiming')."""
+  -> FLAT. Same values as horse_form.run_type. The words hold abroad too
+  (French '... Cross Country Chase', the US 'Race 3 - Peapack Handicap -
+  Grade 2 Hurdle'; elsewhere is flat only); French trotting ('... - Attele',
+  '... - Monte') -> TROT, a different sport, in neither code (race_code)."""
   type_word = lower(regexp_extract(name, RACE_TYPE_PATTERN, 1))
-  is_uk_ire = coalesce(country_code.isin(UK_IRE_COUNTRY_CODES), lit(False))
-  is_known = is_uk_ire & name.isNotNull()
+  is_trot = name.rlike(TROT_PATTERN)
   is_hurdle = type_word.startswith("hurdle")
   is_chase = type_word.endswith("chase")
   is_nh_flat = type_word != ""
 
   return (
-    when(~is_known, lit(None))
+    when(name.isNull(), lit(None))
+    .when(is_trot, lit("TROT"))
     .when(is_hurdle, lit("HURDLE"))
     .when(is_chase, lit("CHASE"))
     .when(is_nh_flat, lit("N_H_FLAT"))
@@ -482,10 +501,18 @@ def race_type(name: Column, country_code: Column) -> Column:
   )
 
 
+def model_region(country_code: Column) -> Column:
+  """UK_IRE, USA (MODEL_REGIONS) or NULL for a country we don't model."""
+  region = when(country_code.isNull(), lit(None))
+  for name, codes in MODEL_REGIONS.items():
+    region = region.when(country_code.isin(codes), lit(name))
+  return region.otherwise(lit(None))
+
+
 def race_code(race_type: Column) -> Column:
   """FLAT or JUMPS (hurdles, chases and NH flat races: the National Hunt code,
-  whose form and ratings say little about the flat and vice versa); NULL
-  stays NULL."""
+  whose form and ratings say little about the flat and vice versa); TROT and
+  NULL -> NULL."""
   is_flat = race_type == "FLAT"
   is_jumps = race_type.isin("HURDLE", "CHASE", "N_H_FLAT")
   return (

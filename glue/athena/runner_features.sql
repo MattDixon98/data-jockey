@@ -1,10 +1,11 @@
--- runner_features at a glance, per snapshot, to eyeball before training.
+-- runner_features at a glance, per region (UK_IRE live, USA trial) and snapshot, to eyeball before training.
 -- Expected: every model input non-NULL (null_inputs = 0); jockey/trainer rates
 -- mostly between 0.05 and 0.25 (10% = no history yet); form scores between 0
 -- and 1; past rows are the bulk and the only ones with a finish_position.
 -- Code columns (27 Nov): share_switched_code a few percent; avg_field_rated
 -- below the average field size (bumpers and many maidens have nobody rated).
 SELECT
+  region,
   snapshot,
   COUNT(*) AS runners,
   COUNT(DISTINCT race_id) AS races,
@@ -27,5 +28,5 @@ SELECT
   ROUND(APPROX_PERCENTILE(trainer_win_rate, 0.9), 3) AS trainer_rate_p90,
   ROUND(AVG(days_since_run), 1) AS avg_days_since_run
 FROM data_jockey.runner_features
-GROUP BY snapshot
-ORDER BY snapshot;
+GROUP BY region, snapshot
+ORDER BY region, snapshot;

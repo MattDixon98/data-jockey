@@ -18,7 +18,7 @@ import pytest
 from pyspark.sql.functions import col, count, expr, lit, to_date
 from pyspark.sql.functions import sum as spark_sum
 
-from conftest import CARD_FILES, FIXTURES, MODEL, RACE_FILES, build_tables
+from conftest import CARD_FILES, FIXTURES, MODEL, RACE_FILES, US_MODEL, build_tables
 from data_jockey import build, conversions, raw_schemas
 from data_jockey.build.runner_features import KNOWN_RUN_COLUMNS, change_signals, headgear_set, horse_history, known_runs
 from data_jockey.build.runner_features import own_runs, with_lifetime_counts
@@ -155,18 +155,46 @@ def test_race_type_matches_source_run_type(request, fixture):
   must agree with it."""
   built = request.getfixturevalue(fixture)
   run_types = built["horse_form"].select("race_id", "run_type").distinct()
-  uk_ire = col("country_code").isin(conversions.UK_IRE_COUNTRY_CODES)
-  races = built["races"].where(uk_ire)
-  checked = races.join(run_types, "race_id").where("run_type IS NOT NULL").collect()
+  checked = built["races"].join(run_types, "race_id").where("run_type IS NOT NULL").collect()
   assert checked
   for race in checked:
     assert race["race_type"] == race["run_type"], race["name"]
 
 
-def test_race_type_null_outside_uk_ire(tables):
-  for race_id in (FR_RACE, US_RACE):
-    (race,) = _rows(tables["races"], race_id=race_id)
-    assert race["race_type"] is None
+def test_race_type_prefers_source_run_type(spark):
+  """The source's run_type wins once the race is run (when its form rows agree on
+  a usual value); the name rule covers the rest."""
+  from data_jockey.build.races import source_run_types, with_race_type
+
+  races = spark.createDataFrame(
+    [
+      (1, "Paddy Power Irish Gold Cup (Grade 1)"),  # a chase without the word
+      (2, "Chase Distillery EBF Fillies' Handicap"),  # flat, a sponsor's "Chase"
+      (3, "Racing TV Handicap Hurdle"),  # form disagrees: name rule
+      (4, "Some Novices' Chase"),  # not run yet: name rule
+      (5, "Prix Presto - Attele"),  # trotting, no source type
+      (6, "Odd Hurdle"),  # only an unusual source value: name rule
+    ],
+    "race_id bigint, name string",
+  )
+  form = spark.createDataFrame(
+    [
+      (1, "CHASE"), (1, "CHASE"), (1, None),
+      (2, "FLAT"),
+      (3, "HURDLE"), (3, "FLAT"),
+      (5, None),
+      (6, "JUMP"),
+    ],
+    "race_id bigint, run_type string",
+  )
+  got = {row["race_id"]: row["race_type"] for row in with_race_type(races, source_run_types(form)).collect()}
+  assert got == {1: "CHASE", 2: "FLAT", 3: "HURDLE", 4: "CHASE", 5: "TROT", 6: "HURDLE"}
+
+
+@pytest.mark.parametrize("race_id, expected", [(FR_RACE, "TROT"), (US_RACE, "FLAT")])
+def test_race_type_abroad(tables, race_id, expected):
+  (race,) = _rows(tables["races"], race_id=race_id)
+  assert race["race_type"] == expected
 
 
 def test_dimension_names(tables):
@@ -442,11 +470,13 @@ def test_runner_features_model_inputs_never_null(request, fixture):
       assert features.where(col(column).isNull()).count() == 0, column
 
 
-def test_runner_features_only_uk_ire_runners(tables):
+def test_runner_features_one_row_per_runner_in_modelled_regions(tables):
+  """The UK and US races (regions UK_IRE and USA), not the French one: one row per RUNNER."""
   features = tables["runner_features"]
-  assert {r.race_id for r in features.select("race_id").distinct().collect()} == {UK_RACE}
-  runners = _rows(tables["runners"], race_id=UK_RACE)
-  assert features.count() == sum(1 for r in runners if r["status"] == "RUNNER")
+  assert {r.race_id for r in features.select("race_id").distinct().collect()} == {UK_RACE, US_RACE}
+  for race_id in (UK_RACE, US_RACE):
+    runners = _rows(tables["runners"], race_id=race_id)
+    assert features.where(col("race_id") == race_id).count() == sum(1 for r in runners if r["status"] == "RUNNER")
 
 
 def test_runner_features_dont_see_the_race_itself(snapshot_tables):
@@ -479,6 +509,127 @@ def test_runner_features_carry_has_handicap(tables, snapshot_tables):
   # 948004 is a handicap hurdle.
   settled = _rows(snapshot_tables["runner_features"], race_id=SETTLED_RACE)
   assert {r["has_handicap"] for r in settled} == {True}
+
+
+def test_prize_levels(spark):
+  """ln(winner's prize / median for its area and year): British and Irish races
+  share a country but not a currency; each year has its own median; trotting,
+  no race type and no prize are left out."""
+  from data_jockey.build.runner_features import prize_levels
+
+  races = spark.createDataFrame(
+    [
+      (1, "ENG", "FLAT", "2026-05-01"),
+      (2, "Scot", "HURDLE", "2026-06-01"),
+      (3, "Wale", "CHASE", "2026-07-01"),
+      (4, "Eire", "FLAT", "2026-05-01"),  # EUR: its own median
+      (5, "Nort", "HURDLE", "2026-05-01"),  # EUR too: with Ireland
+      (6, "ENG", "FLAT", "2025-05-01"),  # another year
+      (7, "FR", "TROT", "2026-05-01"),
+      (8, "ENG", None, "2026-05-01"),
+      (9, "USA", "FLAT", "2026-05-01"),
+      (10, "ENG", "FLAT", "2026-08-01"),  # no winner's prize
+    ],
+    "race_id bigint, country_code string, race_type string, race_date string",
+  ).withColumn("race_date", to_date("race_date"))
+  prizes = spark.createDataFrame(
+    [
+      (1, 1, 4000.0, "GBP"), (1, 2, 1500.0, "GBP"),
+      (2, 1, 8000.0, "GBP"),
+      (3, 1, 2000.0, "GBP"),
+      (4, 1, 10000.0, "EUR"),
+      (5, 1, 2500.0, "EUR"),
+      (6, 1, 3000.0, "GBP"),
+      (7, 1, 9000.0, "EUR"),
+      (8, 1, 5000.0, "GBP"),
+      (9, 1, 20000.0, "USD"),
+      (10, 2, 900.0, "GBP"),
+    ],
+    "race_id bigint, position int, amount double, currency string",
+  )
+  got = {row["race_id"]: row["prize_level"] for row in prize_levels(races, prizes).collect()}
+  assert set(got) == {1, 2, 3, 4, 5, 6, 9}
+  assert got[1] == pytest.approx(0.0)  # the 2026 GBP median
+  assert got[2] == pytest.approx(math.log(2))
+  assert got[3] == pytest.approx(math.log(0.5))
+  # percentile_approx's median of two is the lower one.
+  assert got[5] == pytest.approx(0.0)
+  assert got[4] == pytest.approx(math.log(4))
+  assert got[6] == pytest.approx(0.0)
+  assert got[9] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("fixture", ["tables", "snapshot_tables"])
+def test_runner_features_prize_drop(request, fixture):
+  features = request.getfixturevalue(fixture)["runner_features"]
+  # Every UK/IRE race has a winner's prize, so a level.
+  assert features.where("prize_level IS NULL").count() == 0
+  assert features.where("NOT has_prize_change AND prize_drop <> 0").count() == 0
+  assert features.where("prize_drop IS NULL").count() == 0
+
+
+def test_runner_features_regions(tables):
+  """UK/IRE and US races are in runner_features, each with its region;
+  French (and other) races aren't."""
+  features = tables["runner_features"]
+  regions = {r["race_id"]: r["region"] for r in features.select("race_id", "region").distinct().collect()}
+  assert regions[UK_RACE] == "UK_IRE"
+  assert regions[US_RACE] == "USA"
+  assert FR_RACE not in regions
+  assert features.where("region IS NULL").count() == 0
+
+
+def test_each_region_is_priced_by_its_own_models(tables):
+  """MODEL prices UK/IRE runners and US_MODEL (conftest) the US ones; a region
+  without a model isn't priced."""
+  odds = tables["model_odds"]
+  regions = {r.race_id: r.region for r in odds.select("race_id", "region").distinct().collect()}
+  assert regions == {UK_RACE: "UK_IRE", US_RACE: "USA"}
+
+  features = tables["runner_features"]
+  uk_only = model_odds(features, [MODEL])
+  assert {r.race_id for r in uk_only.select("race_id").distinct().collect()} == {UK_RACE}
+  us_scores = {r.ride_id: r.score for r in model_odds(features, [US_MODEL]).collect()}
+  as_uk_model = model_odds(features.withColumn("region", lit("UK_IRE")), [MODEL]).where(col("race_id") == US_RACE)
+  uk_scores = {r.ride_id: r.score for r in as_uk_model.collect()}
+  for row in odds.where(col("race_id") == US_RACE).collect():
+    assert row.score == pytest.approx(us_scores[row.ride_id])
+  assert any(abs(uk_scores[ride] - score) > 1e-9 for ride, score in us_scores.items())
+
+
+def test_the_blend_only_applies_to_uk_ire(tables):
+  both = {"SP": {"model_weight": 0.5, "market_weight": 0.5}}
+  rows = _blended_value(tables, both)
+  by_region = {}
+  for row in rows:
+    by_region.setdefault(row.region, set()).add(row.blended_prob is None)
+  assert by_region == {"UK_IRE": {False}, "USA": {True}}
+
+
+def test_the_scorecard_grades_each_region_on_its_own(tables):
+  older_us = {**OLDER_MODEL, "region": "USA"}
+  odds = model_odds(tables["runner_features"], [OLDER_MODEL, older_us])
+  value = model_value(odds, tables["odds_snapshots"], tables["runners"], tables["races"])
+  graded = graded_view_rows(value, tables["races"], tables["odds_history"])
+  regions = {(r.race_id, r.region) for r in graded.select("race_id", "region").distinct().collect()}
+  assert regions == {(UK_RACE, "UK_IRE"), (US_RACE, "USA")}
+
+  cards = {
+    r.region: r for r in model_scorecard(graded).collect()
+    if r.view == "after_race" and r.period_type == "all" and r.race_group == "all"
+  }
+  assert {region: card.races for region, card in cards.items()} == {"all": 2, "UK_IRE": 1, "USA": 1}
+  assert cards["all"].bets == cards["UK_IRE"].bets + cards["USA"].bets
+  if cards["all"].bets:
+    assert cards["all"].profit_units == pytest.approx(
+      (cards["UK_IRE"].profit_units or 0) + (cards["USA"].profit_units or 0)
+    )
+
+  calibration = model_calibration(graded).collect()
+  for region in ("UK_IRE", "USA"):
+    runners = graded.where((col("view") == "after_race") & (col("region") == region)).count()
+    bands = [r for r in calibration if r.view == "after_race" and r.source == "model" and r.region == region]
+    assert sum(r.runners for r in bands) == runners
 
 
 def test_runner_features_ratings_compare_within_race_type(snapshot_tables):
@@ -547,11 +698,15 @@ def test_runner_features_recent_rates_fall_back_to_the_long_run_rate(request, fi
 
 def test_runner_features_no_draw_outside_flat_races(request):
   # The fixtures' UK/IRE races are all jumps: no stalls, so no draw features.
+  # The US race is flat: its runners are drawn.
   for fixture in ("tables", "snapshot_tables"):
-    for row in request.getfixturevalue(fixture)["runner_features"].collect():
+    features = request.getfixturevalue(fixture)["runner_features"]
+    for row in features.where(col("region") == "UK_IRE").collect():
       assert not row.has_draw
       assert row.draw_position == 0.0
       assert row.draw_bias == 0.0
+  us_rows = request.getfixturevalue("tables")["runner_features"].where(col("race_id") == US_RACE).collect()
+  assert us_rows and all(row.has_draw for row in us_rows)
 
 
 def test_draw_bias_learns_the_slope_of_form_on_stall(spark):
@@ -629,11 +784,11 @@ def test_own_runs_match_the_source_listing(tables):
   is like-for-like with listed history."""
   ours = own_runs(tables["runners"], tables["races"], tables["courses"])
   ours = {(r.horse_id, r.race_id): r.asDict() for r in ours.collect()}
-  assert {race_id for _, race_id in ours} == {UK_RACE}
+  assert {race_id for _, race_id in ours} == {UK_RACE, US_RACE}
 
   # The listing has no beaten distances or times: everything else should agree.
   shared = [name for name in KNOWN_RUN_COLUMNS if name not in ("beaten_lengths", "speed_figure")]
-  listed = tables["horse_form"].where(col("race_id") == UK_RACE).select(shared)
+  listed = tables["horse_form"].where(col("race_id").isin(UK_RACE, US_RACE)).select(shared)
   listed = {(r.horse_id, r.race_id): r.asDict() for r in listed.collect()}
   assert ours
   assert set(ours) <= set(listed)
@@ -722,8 +877,8 @@ def test_known_runs_beaten_lengths(spark, tables):
   uk_race = {r.finish_position: r.beaten_lengths for r in known.where(col("race_id") == UK_RACE).collect()}
   # Ours: the pulled-up runner counts as the cap.
   assert uk_race == {1: 0.0, 2: pytest.approx(0.3), 3: pytest.approx(2.05), 4: pytest.approx(22.05), None: 30.0}
-  # Listed only: no distances, even for a non-finisher.
-  listed = known.where(col("race_id") != UK_RACE)
+  # Listed only (not our UK or US results): no distances, even for a non-finisher.
+  listed = known.where(~col("race_id").isin(UK_RACE, US_RACE))
   assert listed.where(col("beaten_lengths").isNotNull()).count() == 0
 
 
@@ -731,7 +886,7 @@ KNOWN_RUN_SCHEMA = (
   "horse_id bigint, race_id bigint, race_date date, run_type string, course_shortcode string, "
   "distance_yards int, going_shortcode string, official_rating int, runner_count int, finish_position int, "
   "non_finisher_reason string, beaten_lengths double, ride_description string, odds_decimal double, "
-  "race_class int, speed_figure double"
+  "race_class int, speed_figure double, prize_level double"
 )
 
 
@@ -740,7 +895,7 @@ def _history(spark, runs):
   padded = [tuple(run) + (None,) * (7 - len(run)) for run in runs]
   rows = [
     (7, race_id, datetime.date.fromisoformat(day), "FLAT", "LIN", 1760, "GD", 70, 10, 3, None, lengths, comment,
-     sp, race_class, speed)
+     sp, race_class, speed, None)
     for race_id, day, lengths, comment, sp, race_class, speed in padded
   ]
   return horse_history(spark.createDataFrame(rows, KNOWN_RUN_SCHEMA)).orderBy("race_date").collect()
@@ -927,34 +1082,40 @@ def test_amended_result_is_used(snapshot_tables):
 # --- Model odds -------------------------------------------------------------
 
 
-def test_no_models_means_no_model_odds(spark):
-  # build_all only defines DataFrames (nothing runs), so this is cheap.
-  cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, CARD_FILES)
-  races = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
-  built = build.build_all(cards, races)
-  assert "model_odds" not in built
-  assert "runner_features" in built
-  spark.catalog.clearCache()  # build_all registers caches even though nothing ran
-
-
-def test_build_all_keeps_every_table_others_are_built_from(spark):
-  # A spy instead of a real checkpoint, so nothing runs. Like a checkpoint it
-  # cuts the plan (an empty table with the same columns): uncut, every table
-  # carries the whole chain and analysing it ran the 2 GB driver out of memory.
-  cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, CARD_FILES)
-  races = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
-  kept = []
+def _plan_cutting_spy(spark, kept):
+  """A keep for build_all that runs nothing. Like a checkpoint it cuts the plan
+  (an empty table with the same columns): uncut, every table carries the whole
+  chain and analysing runner_features ran the 2 GB driver out of memory."""
 
   def keep(df):
     cut = spark.createDataFrame([], df.schema)
     kept.append(cut)
     return cut
 
-  built = build.build_all(cards, races, [MODEL], keep=keep)
-  for name in ["races", "runners", "odds_snapshots", "runner_features", "model_odds", "model_value"]:
+  return keep
+
+
+def test_no_models_means_no_model_odds(spark):
+  cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, CARD_FILES)
+  races = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
+  built = build.build_all(cards, races, keep=_plan_cutting_spy(spark, []))
+  assert "model_odds" not in built
+  assert "runner_features" in built
+  spark.catalog.clearCache()  # build_all registers caches even though nothing ran
+
+
+def test_build_all_keeps_every_table_others_are_built_from(spark):
+  cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, CARD_FILES)
+  races = raw_schemas.read_raw(spark, raw_schemas.RACE, RACE_FILES)
+  kept = []
+  built = build.build_all(cards, races, [MODEL], keep=_plan_cutting_spy(spark, kept))
+  tables = ["horse_form", "races", "runners", "odds_snapshots", "runner_features", "model_odds", "model_value"]
+  for name in tables:
     assert any(df is built[name] for df in kept), name
-  # Plus the graded rows the scorecard and calibration share.
-  assert len(kept) == 7
+  # Plus the source run types races are built from, the prize levels
+  # runner_features is built from, and the graded rows the scorecard and
+  # calibration share.
+  assert len(kept) == 10
   spark.catalog.clearCache()
 
 
@@ -970,6 +1131,7 @@ def test_model_inputs_run_in_spark_and_are_never_null(request, fixture):
 def test_model_odds_price_every_runner_and_sum_to_one(request, fixture):
   built = request.getfixturevalue(fixture)
   odds = built["model_odds"]
+  # Both regions have a model (conftest: MODEL, US_MODEL): every runner is priced.
   assert odds.count() == built["runner_features"].count()
   totals = odds.groupBy("race_id", "snapshot").agg(spark_sum("model_prob").alias("total")).collect()
   assert totals and all(abs(row.total - 1.0) < 1e-9 for row in totals)
@@ -1173,7 +1335,7 @@ def test_scorecard_numbers_match_the_rows(out_of_sample):
     rows = graded.where(col("view") == view).collect()
     (card,) = [
       r for r in scorecard.where(col("view") == view).collect()
-      if r.period_type == "all" and r.race_group == "all"
+      if r.period_type == "all" and r.race_group == "all" and r.region == "all"
     ]
     winner = next(r for r in rows if r.won)
     assert card.races == 1 and card.runners == len(rows)
@@ -1202,7 +1364,7 @@ def test_closing_line_value_matches_the_rows(out_of_sample):
   _, graded = out_of_sample
   cards = {
     r.view: r for r in model_scorecard(graded).collect()
-    if r.period_type == "all" and r.race_group == "all"
+    if r.period_type == "all" and r.race_group == "all" and r.region == "all"
   }
 
   # After the race the market is SP: nothing to move from.
@@ -1252,17 +1414,18 @@ def test_opening_show_falls_back_to_sp(out_of_sample, snapshot_tables):
   assert rows and all(r.open_prob == pytest.approx(r.sp_prob) for r in rows)
   card = next(
     r for r in model_scorecard(graded).collect()
-    if r.view == "site_pick" and r.period_type == "all" and r.race_group == "all"
+    if r.view == "site_pick" and r.period_type == "all" and r.race_group == "all" and r.region == "all"
   )
   assert card.open_moved_runners is None
 
 
 def test_scorecard_breakdowns(out_of_sample):
   _, graded = out_of_sample
-  keys = {(r.period_type, r.period, r.race_group) for r in model_scorecard(graded).collect()}
+  keys = {(r.period_type, r.period, r.race_group, r.region) for r in model_scorecard(graded).collect()}
   periods = {("all", "all"), ("month", "2026-11"), ("day", "2026-11-12"), ("model_version", "2026-11-10")}
   groups = {"all", "jumps"}  # 948004 is a hurdle race
-  assert keys == {(pt, p, g) for pt, p in periods for g in groups}
+  regions = {"all", "UK_IRE"}  # and in England
+  assert keys == {(pt, p, g, r) for pt, p in periods for g in groups for r in regions}
 
 
 def test_calibration_covers_every_graded_runner(out_of_sample):
@@ -1271,7 +1434,7 @@ def test_calibration_covers_every_graded_runner(out_of_sample):
   for view in ("after_race", "site_pick"):
     runners = graded.where(col("view") == view).count()
     for source in ("model", "market"):
-      bands = [r for r in calibration if r.view == view and r.source == source]
+      bands = [r for r in calibration if r.view == view and r.source == source and r.region == "all"]
       assert sum(r.runners for r in bands) == runners
       assert all(r.band_label and 0 <= r.actual <= 1 for r in bands)
 

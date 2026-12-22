@@ -33,6 +33,7 @@ class RacecardTests(ApiTestCase):
   def test_meetings_by_course_name_races_by_time_runners_by_cloth(self):
     meetings = self.data(f"/meetings/?date={DAY}")
     self.assertEqual([meeting["course"]["name"] for meeting in meetings], ["Lingfield", "Newcastle"])
+    self.assertEqual(meetings[0]["course"]["country_code"], "ENG")  # the site shows "Lingfield - UK"
     races = meetings[0]["races"]
     self.assertEqual([race["race_id"] for race in races], [TODAY_RACE, PAST_RACE])
     self.assertEqual([runner["cloth_number"] for runner in races[0]["runners"]], [1, 2, 3])
@@ -141,7 +142,9 @@ class ListTests(ApiTestCase):
     self.assertEqual([course["name"] for course in self.data("/courses/")], ["Lingfield", "Newcastle"])
 
   def test_track_record(self):
-    self.assertEqual([row["bets"] for row in self.data("/scorecard/?view=after_race")], [10])
+    rows = self.data("/scorecard/?view=after_race")
+    self.assertEqual({row["region"]: row["bets"] for row in rows}, {"all": 10, "UK_IRE": 7, "USA": 3})
+    self.assertEqual([row["bets"] for row in self.data("/scorecard/?view=after_race&region=USA")], [3])
     (site_pick,) = self.data("/scorecard/?view=site_pick")
     self.assertEqual(
       {key: site_pick[key] for key in ("clv", "clv_shortened", "moved_runners", "moved_our_way", "open_moved_our_way")},

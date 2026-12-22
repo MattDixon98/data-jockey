@@ -33,7 +33,7 @@ class CourseSerializer(serializers.ModelSerializer):
 class CourseRefSerializer(serializers.ModelSerializer):
   class Meta:
     model = models.Course
-    fields = ["course_id", "name"]
+    fields = ["course_id", "name", "country_code"]
 
 
 class HorseSerializer(serializers.ModelSerializer):
@@ -329,6 +329,7 @@ class ScorecardRowSerializer(serializers.ModelSerializer):
       "period_type",
       "period",
       "race_group",
+      "region",
       "first_race",
       "last_race",
       "races",
@@ -366,7 +367,7 @@ class ScorecardRowSerializer(serializers.ModelSerializer):
 class CalibrationBandSerializer(serializers.ModelSerializer):
   class Meta:
     model = models.ModelCalibration
-    fields = ["view", "source", "band", "band_label", "runners", "predicted", "actual"]
+    fields = ["view", "source", "band", "band_label", "region", "runners", "predicted", "actual"]
 
 
 # Query parameters (validated by the views, documented in the OpenAPI schema).
@@ -390,7 +391,9 @@ class NameSearchParams(serializers.Serializer):
 class ScorecardParams(serializers.Serializer):
   view = serializers.CharField(required=False, help_text=column_help(models.ModelScorecard, "view"))
   period_type = serializers.CharField(required=False, help_text=column_help(models.ModelScorecard, "period_type"))
+  region = serializers.CharField(required=False, help_text=column_help(models.ModelScorecard, "region"))
 
 
 class CalibrationParams(serializers.Serializer):
   view = serializers.CharField(required=False, help_text=column_help(models.ModelCalibration, "view"))
+  region = serializers.CharField(required=False, help_text=column_help(models.ModelCalibration, "region"))

@@ -6,25 +6,46 @@ its SQL expression over runner_features, mean, spread (std) and weight.
 The rebuild reads every promoted model from S3 (the job script does the
 reading; this module only checks and orders them).
 
-Point in time: each race is priced by the newest model trained only on
-races before it (trained_on.to < race_date), so a model never prices races
-it learnt from, and the track record is out of sample. Races before the
-first model's training ended can only use that model; they are flagged
-in_sample and left out of the scorecard.
+Each model belongs to one region (its `region`, runner_features.region; a
+model from before regions has none and is UK_IRE) and prices only that
+region's runners. The training job writes each region's models to its own
+folder under model/ (MODEL_FOLDERS, the same as model/data_jockey_model/run.py
+REGIONS).
+
+Point in time: within a region, each race is priced by the newest model
+trained only on races before it (trained_on.to < race_date), so a model never
+prices races it learnt from, and the track record is out of sample. Races
+before the region's first model's training ended can only use that model;
+they are flagged in_sample and left out of the scorecard.
 """
 
 REQUIRED_KEYS = ["version", "trained_on", "inputs"]
 REQUIRED_INPUT_KEYS = ["name", "sql", "mean", "std", "weight"]
+
+# Each modelled region's folder under the model location (conversions.MODEL_REGIONS).
+MODEL_FOLDERS = {
+  "UK_IRE": "",
+  "USA": "usa/",
+}
+DEFAULT_REGION = "UK_IRE"
+# The blend (below) is fitted on UK/IRE races only, and only applies to them.
+BLEND_REGION = "UK_IRE"
 
 
 class ModelError(Exception):
   """A model is missing or unusable; the message says which and why."""
 
 
+def model_region(model: dict) -> str:
+  return model.get("region", DEFAULT_REGION)
+
+
 def check_model(model: dict, source: str) -> dict:
   missing = [key for key in REQUIRED_KEYS if key not in model]
   if missing:
     raise ModelError(f"{source}: missing {missing}")
+  if model_region(model) not in MODEL_FOLDERS:
+    raise ModelError(f"{source}: unknown region {model_region(model)!r} (expected one of {list(MODEL_FOLDERS)})")
   if "to" not in model["trained_on"]:
     raise ModelError(f"{source}: trained_on has no 'to' date")
   if not model["inputs"]:
@@ -39,23 +60,33 @@ def check_model(model: dict, source: str) -> dict:
 
 
 def usable_models(documents: dict[str, dict]) -> list[dict]:
-  """Every distinct model (by version), checked, oldest training first.
+  """Every distinct model (by region and version), checked, oldest training first.
 
   `documents` maps where each model came from (an S3 key) to its parsed
-  JSON. The same version can appear twice (current.json is a copy of the
-  latest promoted model); that's expected and kept once."""
+  JSON. The same version can appear twice in a region (current.json is a copy
+  of the latest promoted model); that's expected and kept once. Two regions
+  trained on the same day share a version, and both are kept."""
   if not documents:
     raise ModelError("no models found: run the data-jockey-train-model Glue job")
 
   by_version = {}
   for source, model in documents.items():
     checked = check_model(model, source)
-    by_version[checked["version"]] = checked
+    by_version[(model_region(checked), checked["version"])] = checked
   return sorted(by_version.values(), key=lambda model: model["trained_on"]["to"])
 
 
+def by_region(models: list[dict]) -> dict[str, list[dict]]:
+  """The models of each region, in the order given (oldest training first)."""
+  grouped: dict[str, list[dict]] = {}
+  for model in models:
+    grouped.setdefault(model_region(model), []).append(model)
+  return grouped
+
+
 def date_ranges(models: list[dict]) -> list[tuple[dict, str | None, str | None]]:
-  """Each model's race dates: from the end of its own training to the end of the next model's (None = open-ended)."""
+  """Each model's race dates: from the end of its own training to the end of
+  the next model's (None = open-ended). `models` are one region's."""
   ranges = []
   for index, model in enumerate(models):
     is_first = index == 0

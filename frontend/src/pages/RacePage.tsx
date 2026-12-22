@@ -10,7 +10,7 @@ import {
   Status,
   ValueBadge,
 } from "../components";
-import { longDate, ordinal, percent, raceTypeLabel } from "../format";
+import { courseLabel, longDate, ordinal, percent, raceTypeLabel } from "../format";
 import { usePageMeta } from "../meta";
 import { Odds } from "../odds";
 import { type SortKeys, useSortable } from "../sort";
@@ -33,7 +33,7 @@ export default function RacePage() {
   const done = race?.result_status === "complete";
   const { rows: runners, header } = useSortable(race?.runners ?? [], RUNNER_SORT);
   const favourites = marketFavourites(race?.runners ?? []);
-  const where = race ? `${race.race_time} ${race.course?.name ?? ""}`.trim() : null;
+  const where = race ? `${race.race_time} ${courseLabel(race.course)}`.trim() : null;
   usePageMeta(
     race ? `${where}, ${longDate(race.race_date)}` : null,
     race ? `${done ? "Result" : "Racecard"} for the ${where} on ${longDate(race.race_date)}: ${race.name}, with our win odds next to the market's.` : null,
@@ -47,7 +47,7 @@ export default function RacePage() {
             <Link to={`/?date=${race.race_date}`}>← {longDate(race.race_date)}</Link>
           </p>
           <h1>
-            {race.race_time} {race.course?.name}
+            {race.race_time} {courseLabel(race.course)}
           </h1>
           <h2>{race.name}</h2>
           <p className="muted">

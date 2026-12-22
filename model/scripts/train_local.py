@@ -15,11 +15,30 @@ weeks, and the report says whether the change helps or is within noise.
 --add NAME=SQL also replaces an existing input of that name. The SQL runs
 against runner_features in Athena, so a new column must be in the live table.
 
+Another region (runner_features.region): its own model, or pooled with UK/IRE?
+Fits a model per region and one pooled model with region interactions (by
+default for the rating inputs; --interact replaces that list, --interact none
+for none), on one split, and scores each region's test races with both.
+
+  python scripts/train_local.py --trial-region USA [--test-days 42] [--interact NAME ...]
+
+The US data starts in Aug 2026, so the trial's test window is shorter than the
+training job's twelve weeks (default 42 days), leaving the US some weeks to learn from.
+
+A region's earlier models, for a track record from before its first model:
+one per cutoff (every --every days from FROM, up to before the current model's
+training ended), each trained only on races up to its cutoff. Written to
+[out dir]/<region>/; --publish also uploads them to the region's versions/ and
+promoted/ (never current.json), so the next rebuild prices those weeks out of sample.
+
+  python scripts/train_local.py --backfill USA --from 2026-11-07 [--every 7] [--publish]
+
 Needs AWS credentials for the data-jockey profile.
 """
 
 import argparse
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 MODEL_ROOT = Path(__file__).resolve().parent.parent
@@ -27,7 +46,8 @@ sys.path.insert(0, str(MODEL_ROOT))
 
 import boto3  # noqa: E402
 
-from data_jockey_model.run import compare_inputs, run  # noqa: E402
+from data_jockey_model.inputs import RATING_INPUTS  # noqa: E402
+from data_jockey_model.run import backfill_region, compare_inputs, region_trial, run  # noqa: E402
 
 PROFILE = "data-jockey"
 REGION = "eu-west-2"
@@ -45,12 +65,64 @@ def main() -> None:
   parser.add_argument("out_dir", nargs="?", default="local-runs")
   parser.add_argument("--add", action="append", type=parse_add, default=[], metavar="NAME=SQL")
   parser.add_argument("--drop", action="append", default=[], metavar="NAME")
+  parser.add_argument("--trial-region", metavar="REGION")
+  parser.add_argument("--test-days", type=int, default=42)
+  parser.add_argument("--interact", action="append", metavar="NAME")
+  parser.add_argument("--backfill", metavar="REGION")
+  parser.add_argument("--from", dest="first_cutoff", type=date.fromisoformat, metavar="YYYY-MM-DD")
+  parser.add_argument("--to", dest="last_cutoff", type=date.fromisoformat, metavar="YYYY-MM-DD")
+  parser.add_argument("--every", type=int, default=7, metavar="DAYS")
+  parser.add_argument("--publish", action="store_true")
   args = parser.parse_args()
+  if args.backfill and not args.first_cutoff:
+    parser.error("--backfill needs --from")
 
   session = boto3.Session(profile_name=PROFILE, region_name=REGION)
   account_id = session.client("sts").get_caller_identity()["Account"]
   bucket = f"data-jockey-clean-{account_id}"
   athena_output = f"s3://{bucket}/tmp/athena/"
+
+  if args.trial_region:
+    interactions = RATING_INPUTS if args.interact is None else [n for n in args.interact if n != "none"]
+    region_trial(
+      athena=session.client("athena"),
+      s3=session.client("s3"),
+      database="data_jockey",
+      athena_output=athena_output,
+      region=args.trial_region,
+      interactions=interactions,
+      test_days=args.test_days,
+      local_dir=args.out_dir,
+    )
+    return
+
+  if args.backfill:
+    s3 = session.client("s3")
+    from data_jockey_model.aws.s3 import read_json  # noqa: E402
+    from data_jockey_model.run import CURRENT, REGIONS  # noqa: E402
+
+    folder = "model/" + next(r.folder for r in REGIONS if r.region == args.backfill)
+    current = read_json(s3, bucket, folder + CURRENT)
+    # Up to the day before the current model's training ended (backfill_region refuses later ones).
+    last = args.last_cutoff or date.fromisoformat(current["trained_on"]["to"]) - timedelta(days=1)
+    cutoffs = []
+    day = args.first_cutoff
+    while day <= last:
+      cutoffs.append(day)
+      day += timedelta(days=args.every)
+    print(f"Backfilling {args.backfill}: cutoffs {[f'{d}' for d in cutoffs]}" + (" (publishing)" if args.publish else ""))
+    backfill_region(
+      athena=session.client("athena"),
+      s3=s3,
+      bucket=bucket,
+      database="data_jockey",
+      athena_output=athena_output,
+      region=args.backfill,
+      cutoffs=cutoffs,
+      local_dir=args.out_dir,
+      publish=args.publish,
+    )
+    return
 
   if args.add or args.drop:
     compare_inputs(

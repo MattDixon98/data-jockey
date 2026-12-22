@@ -26,6 +26,10 @@ SNAPSHOT_CARD_FILES = sorted(
 # The real first model (trained on races up to 2026-11-12), so its SQL inputs
 # are checked against Spark here as well as Athena in training.
 MODEL = json.loads((FIXTURES / "model" / "2026-11-13.json").read_text())
+# The same weights as a USA model (same version, as both regions train the same
+# day), with one weight changed so the two regions' prices differ.
+US_MODEL = json.loads(json.dumps({**MODEL, "region": "USA"}))
+US_MODEL["inputs"][0]["weight"] *= 2
 
 
 @pytest.fixture(scope="session")
@@ -69,7 +73,7 @@ def build_tables(spark, target_schemas, card_files, race_files):
   cards = raw_schemas.read_raw(spark, raw_schemas.RACECARD_MEETING, card_files)
   races = raw_schemas.read_raw(spark, raw_schemas.RACE, race_files)
   # keep=checkpoint, as the job does: the model tables plan from checkpoints.
-  built = build.build_all(cards, races, [MODEL], keep=build.checkpoint)
+  built = build.build_all(cards, races, [MODEL, US_MODEL], keep=build.checkpoint)
   checkpointed = {
     name: build.conform(df, target_schemas[name]).localCheckpoint() for name, df in built.items()
   }

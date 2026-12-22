@@ -45,7 +45,7 @@ class Course(SnapshotModel):
   course_id = models.BigIntegerField(primary_key=True)
   name = models.TextField(null=True)
   shortcode = models.TextField(null=True)
-  country_code = models.TextField(null=True, help_text="ENG, Scot, Wale, Nort or Eire.")
+  country_code = models.TextField(null=True, help_text="ENG, Scot, Wale, Nort, Eire or USA.")
   country_name = models.TextField(null=True)
   feed_source = models.TextField(null=True)
 
@@ -69,7 +69,7 @@ class Race(SnapshotModel):
   race_id = models.BigIntegerField(primary_key=True)
   meeting = _fk(Meeting, "meeting_id", "races", null=True)
   course = _fk(Course, "course_id", "races", null=True)
-  country_code = models.TextField(null=True, help_text="ENG, Scot, Wale, Nort or Eire.")
+  country_code = models.TextField(null=True, help_text="ENG, Scot, Wale, Nort, Eire or USA.")
   race_date = models.DateField(null=True)
   race_time = models.TextField(null=True, help_text="Scheduled time, UK local (HH:MM).")
   off_time = models.TextField(null=True)
@@ -292,11 +292,12 @@ class ModelValue(SnapshotModel):
 
 
 class ModelScorecard(SnapshotModel):
-  pk = models.CompositePrimaryKey("view", "period_type", "period", "race_group")
+  pk = models.CompositePrimaryKey("view", "period_type", "period", "race_group", "region")
   view = models.TextField(help_text="after_race (vs SP) or site_pick (the race-morning flags).")
   period_type = models.TextField(help_text="all, month, day or model_version.")
   period = models.TextField()
   race_group = models.TextField(help_text="all, flat or jumps.")
+  region = models.TextField(help_text="all, UK_IRE or USA: each region graded on its own, by its own models.")
   first_race = models.DateField(null=True)
   last_race = models.DateField(null=True)
   races = models.BigIntegerField(null=True)
@@ -371,11 +372,12 @@ class ModelScorecard(SnapshotModel):
 
 
 class ModelCalibration(SnapshotModel):
-  pk = models.CompositePrimaryKey("view", "source", "band")
+  pk = models.CompositePrimaryKey("view", "source", "band", "region")
   view = models.TextField(help_text="after_race (vs SP) or site_pick (the race-morning flags).")
   source = models.TextField(help_text="model or market.")
   band = models.IntegerField()
   band_label = models.TextField(null=True)
+  region = models.TextField(help_text="all, UK_IRE or USA.")
   runners = models.BigIntegerField(null=True)
   predicted = models.FloatField(null=True)
   actual = models.FloatField(null=True)

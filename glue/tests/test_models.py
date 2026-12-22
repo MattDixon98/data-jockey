@@ -6,7 +6,17 @@ import json
 import pytest
 
 from conftest import FIXTURES
-from data_jockey.models import ModelError, check_blend, check_model, date_ranges, usable_models
+from data_jockey.conversions import MODEL_REGIONS
+from data_jockey.models import (
+  MODEL_FOLDERS,
+  ModelError,
+  by_region,
+  check_blend,
+  check_model,
+  date_ranges,
+  model_region,
+  usable_models,
+)
 
 MODEL = json.loads((FIXTURES / "model" / "2026-11-13.json").read_text())
 
@@ -30,6 +40,7 @@ def test_real_model_passes():
     (lambda m: m.update(inputs=[]), "no inputs"),
     (lambda m: m["inputs"][0].pop("weight"), "missing ['weight']"),
     (lambda m: m["inputs"][0].update(std=0.0), "std 0.0"),
+    (lambda m: m.update(region="FR"), "unknown region 'FR'"),
   ],
 )
 def test_broken_models_say_what_is_wrong(break_it, message):
@@ -53,6 +64,32 @@ def test_current_json_and_its_promoted_copy_count_once():
     "model/promoted/2026-11-13.json": MODEL,
   })
   assert [m["version"] for m in models] == ["2026-11-13", "2026-12-01"]
+
+
+def test_regions_trained_the_same_day_are_both_kept():
+  uk = _model("2026-12-21", "2026-12-20")
+  usa = {**_model("2026-12-21", "2026-12-21"), "region": "USA"}
+  models = usable_models({
+    "model/current.json": uk,
+    "model/usa/current.json": usa,
+    "model/usa/promoted/2026-12-21.json": usa,
+    "model/promoted/2026-11-13.json": MODEL,
+  })
+  assert [(model_region(m), m["version"]) for m in models] == [
+    ("UK_IRE", "2026-11-13"), ("UK_IRE", "2026-12-21"), ("USA", "2026-12-21"),
+  ]
+  grouped = by_region(models)
+  assert [m["version"] for m in grouped["UK_IRE"]] == ["2026-11-13", "2026-12-21"]
+  assert [m["version"] for m in grouped["USA"]] == ["2026-12-21"]
+
+
+def test_a_model_without_a_region_is_uk_ire():
+  assert "region" not in MODEL
+  assert model_region(MODEL) == "UK_IRE"
+
+
+def test_every_modelled_region_has_a_model_folder():
+  assert set(MODEL_FOLDERS) == set(MODEL_REGIONS)
 
 
 def test_date_ranges_hand_over_when_training_ends():

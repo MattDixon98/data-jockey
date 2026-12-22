@@ -1,6 +1,6 @@
 # How the Data Jockey model works
 
-Data Jockey works out its own odds for every UK and Irish runner, using only each horse's past performance,
+Data Jockey works out its own odds for every UK, Irish and US runner, using only each horse's past performance,
 then compares them with the betting market's odds. Where we think a horse has a better chance of winning than
 the market does, the horse is flagged as **undervalued**. This page explains each step: what it does, how it
 works, and why that method was chosen.
@@ -187,6 +187,14 @@ The report gives the difference race by race with its standard error, saying whe
 same comparison tests a new feature locally before it goes in. The winner is then refitted on every race after
 the warm-up, and the run saves its weights and a short report (dates used, test log-loss against the market
 and random picks, calibration, every feature's weight).
+
+**One model per region.** UK/Irish and US races each have their own model, with the same features but their own
+weights, trained, tested and promoted separately. A trial (21 Dec 2026) compared that with one model for both
+that let the US weigh some features differently: the separate US model was clearly better on US races (by 0.023
+log-loss per race with only the ratings allowed to differ, 0.009 with sixteen features), and pooling didn't help
+UK races. US racing reads differently (time off bends the other way, ratings are on another scale, form and
+market history count for less). The US data only starts in August 2026, so its test window is six weeks, not
+twelve. Both regions get undervalued flags and their own scorecard; the blend is UK/Irish only for now.
 
 **No look-ahead in the history.** Upcoming races use the latest model. Past races are recalculated daily but
 keep the model that was live when they were run, so no model ever scores races from its own training data.

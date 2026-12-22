@@ -5,8 +5,8 @@
 # Data Jockey
 https://mattdixon.uk
 
-Data Jockey is an end-to-end horse racing data platform. It collects UK and Irish
-racing data every day, turns it into clean, queryable tables, and serves it to a
+Data Jockey is an end-to-end horse racing data platform. It collects UK, Irish
+and US racing data every day, turns it into clean, queryable tables, and serves it to a
 website that shows today's races, their odds, and which horses look undervalued
 based on past performance.
 
@@ -30,7 +30,7 @@ based on past performance.
    flag undervalued horses, with a Benter-style blend of the two that switches on
    once it proves itself; an out-of-sample scorecard grades the flags.
    See [model/model_description.md](model/model_description.md).
-5. **Serve:** the Glue job exports the UK and Irish data to a single SQLite file
+5. **Serve:** the Glue job exports the UK, Irish and US data to a single SQLite file
    in S3. A container on the web server runs a Django management command that
    checks its ETag, then downloads, verifies and atomically swaps in a new one with
    no restart. Django reads it through unmanaged, read-only models, so there's no

@@ -17,6 +17,8 @@
 
 `compare()` runs steps 1-4 for any two sets of inputs: the promotion check
 above, and scripts/train_local.py's --add/--drop to try a change locally.
+`region_trial()` (train_local.py --trial-region) asks whether another region
+(the USA) is better served by its own model or by one pooled with UK/IRE.
 
 Models are plain dicts (the weights JSON): each input's name, SQL, mean,
 spread and weight, plus the penalty, date range and test scores.
@@ -41,8 +43,10 @@ VALIDATE_DAYS = 14
 # (~900 races) left class_drop at 1.7 standard errors, twelve showed it at 4.0
 # with half the error (2 Dec). The published weights are refitted on every race.
 TEST_DAYS = 84
-# Wide enough that the chosen value lands inside the range, not at an end.
-L2_GRID = [0.001, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0]
+# Wide enough that the chosen value lands inside the range, not at an end. With
+# three years of UK/IRE races the low end is flat (21 Dec: 0.0001 to 0.001 within
+# 0.0002 on validation, both regions), so landing on 0.0001 means "hardly any".
+L2_GRID = [0.0001, 0.0003, 0.001, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0]
 
 
 @dataclass
@@ -58,6 +62,12 @@ class Split:
   @property
   def everything(self) -> pd.DataFrame:
     return pd.concat([self.train, self.validate, self.test], ignore_index=True)
+
+  def only(self, region: str) -> Split:
+    """The same dates, one region's races."""
+    def keep(rows: pd.DataFrame) -> pd.DataFrame:
+      return rows[rows["region"] == region].reset_index(drop=True)
+    return Split(keep(self.train), keep(self.validate), keep(self.test))
 
 
 @dataclass
@@ -87,12 +97,16 @@ class TrainingResult:
   promote: bool
 
 
-def split_by_date(rows: pd.DataFrame) -> Split:
-  """Drop the warm-up, then train / validate / test in date order."""
-  first_day = rows["race_date"].min()
+def split_by_date(rows: pd.DataFrame, test_days: int = TEST_DAYS) -> Split:
+  """Drop the warm-up, then train / validate / test in date order. With a
+  region column each region has its own warm-up (its data starts later)."""
   last_day = rows["race_date"].max()
-  test_start = last_day - timedelta(days=TEST_DAYS - 1)
+  test_start = last_day - timedelta(days=test_days - 1)
   validate_start = test_start - timedelta(days=VALIDATE_DAYS)
+  if "region" in rows.columns:
+    first_day = rows.groupby("region")["race_date"].transform("min")
+  else:
+    first_day = rows["race_date"].min()
   train_start = first_day + timedelta(days=WARMUP_DAYS)
 
   dates = rows["race_date"]
@@ -102,7 +116,7 @@ def split_by_date(rows: pd.DataFrame) -> Split:
     test=rows[dates >= test_start].reset_index(drop=True),
   )
   if split.train.empty:
-    raise ValueError(f"no training races between {train_start:%Y-%m-%d} and {validate_start:%Y-%m-%d}")
+    raise ValueError(f"no training races before {validate_start:%Y-%m-%d}")
   return split
 
 
@@ -157,19 +171,23 @@ def date_range(rows: pd.DataFrame) -> dict:
   }
 
 
+def test_scores(model: dict, test: pd.DataFrame, aliases: dict[str, str]) -> tuple[np.ndarray, Races, dict]:
+  probs, races = model_probabilities(model, test, aliases)
+  sp_decimal = test["sp_decimal"].to_numpy(dtype=float)
+  return probs, races, evaluate.scorecard(probs, sp_decimal, races)
+
+
 def fit_and_test(split: Split, inputs: dict[str, str], aliases: dict[str, str]) -> tuple[Tested, Races]:
   """Steps 3-4 for one set of inputs."""
   l2, validation_scores = choose_l2(split, inputs, aliases)
   standardiser, weights = fit_model(split.train_and_validate, inputs, aliases, l2)
   model = model_dict(inputs, standardiser, weights)
-  probs, races = model_probabilities(model, split.test, aliases)
-  sp_decimal = split.test["sp_decimal"].to_numpy(dtype=float)
-  scores = evaluate.scorecard(probs, sp_decimal, races)
+  probs, races, scores = test_scores(model, split.test, aliases)
   return Tested(inputs, l2, validation_scores, model, probs, scores), races
 
 
-def prepare(raw_rows: pd.DataFrame) -> Split:
-  split = split_by_date(clean_races(raw_rows))
+def prepare(raw_rows: pd.DataFrame, test_days: int = TEST_DAYS) -> Split:
+  split = split_by_date(clean_races(raw_rows), test_days)
   if split.validate.empty or split.test.empty:
     raise ValueError("not enough recent races for the validate and test weeks")
   return split
@@ -189,6 +207,41 @@ def compare(raw_rows: pd.DataFrame, baseline: dict[str, str], variant: dict[str,
   return comparison, render_comparison(split, comparison)
 
 
+@dataclass
+class RegionResult:
+  """One region's test races, scored by its own model and by the pooled one."""
+
+  region: str
+  separate: Tested
+  pooled_scores: dict
+  difference: dict  # pooled minus separate
+
+
+def region_trial(
+  raw_rows: pd.DataFrame,
+  inputs: dict[str, str],
+  pooled_inputs: dict[str, str],
+  aliases: dict[str, str],
+  test_days: int,
+) -> tuple[list[RegionResult], Tested, str]:
+  """Separate vs pooled, on one date split. Each region gets its own model
+  with `inputs`; the pooled model learns from every region at once with
+  `pooled_inputs` (`inputs` plus region interactions). Every region's test
+  races are scored by both, so the comparison is paired per region: pooling
+  should win on the new region and cost nothing on the live one."""
+  split = prepare(raw_rows, test_days)
+  pooled, _ = fit_and_test(split, pooled_inputs, aliases)
+
+  results = []
+  for region in sorted(split.test["region"].unique()):
+    region_split = split.only(region)
+    separate, races = fit_and_test(region_split, inputs, aliases)
+    pooled_probs, _, pooled_scores = test_scores(pooled.model, region_split.test, aliases)
+    difference = evaluate.log_loss_difference(pooled_probs, separate.probs, races)
+    results.append(RegionResult(region, separate, pooled_scores, difference))
+  return results, pooled, render_region_trial(split, inputs, pooled, results)
+
+
 def train(
   raw_rows: pd.DataFrame,
   inputs: dict[str, str],
@@ -196,8 +249,12 @@ def train(
   current: dict | None,
   version: str,
   created_at: str,
+  region: str = "UK_IRE",
+  test_days: int = TEST_DAYS,
 ) -> TrainingResult:
-  split = prepare(raw_rows)
+  """One region's candidate (runner_features.region), compared with that
+  region's current model."""
+  split = prepare(raw_rows, test_days)
 
   comparison = None
   if current is None:
@@ -212,6 +269,7 @@ def train(
   standardiser, weights = fit_model(split.everything, inputs, aliases, candidate.l2)
   model = {
     "version": version,
+    "region": region,
     "created_at": created_at,
     "l2": candidate.l2,
     "trained_on": date_range(split.everything),
@@ -322,7 +380,7 @@ def render_report(
   ]
 
   return "\n\n".join([
-    f"# Model {model['version']}",
+    f"# Model {model['version']}, {model['region']}",
     decision,
     "## Data\n\n" + periods_table(split, model["trained_on"]),
     "## Penalty (L2), chosen on the validation weeks\n\n" + penalty_table(candidate),
@@ -360,3 +418,34 @@ def render_comparison(split: Split, comparison: Comparison) -> str:
     + scores_table([("Variant", variant.scores), ("Baseline", baseline.scores)]),
     "## Variant weights (fitted on train + validate)\n\n" + weights_table(variant.model),
   ]) + "\n"
+
+
+def render_region_trial(split: Split, inputs: dict[str, str], pooled: Tested, results: list[RegionResult]) -> str:
+  """train_local.py --trial-region: separate models per region vs one pooled model."""
+  extra = [name for name in pooled.inputs if name not in inputs]
+  data_rows = []
+  for region in sorted(split.everything["region"].unique()):
+    for label, rows in (("Train", split.train), ("Validate", split.validate), ("Test", split.test)):
+      part = rows[rows["region"] == region]
+      if not part.empty:
+        data_rows.append([region, label, *date_range(part).values()])
+
+  sections = [
+    "# Region trial: separate models vs one pooled model",
+    f"Pooled model: every region's races, the {len(inputs)} inputs plus {len(extra)} region interactions"
+    + (": " + ", ".join(f"`{name}`" for name in extra) if extra else "")
+    + f" (L2 {pooled.l2}). Separate: one model per region with the {len(inputs)} inputs.",
+    "Pooled minus separate, test log-loss per race, negative = pooling is better:\n\n"
+    + "\n".join(f"- **{r.region}**: " + describe_difference(r.difference, "its own model") for r in results),
+    "## Data\n\nEach region's warm-up (its first weeks) is left out.\n\n"
+    + _table(["Region", "Period", "From", "To", "Races", "Runners"], data_rows),
+  ]
+  for r in results:
+    sections.append(
+      f"## {r.region} test races\n\nOwn model L2 {r.separate.l2}.\n\n"
+      + scores_table([("Own model", r.separate.scores), ("Pooled", r.pooled_scores)])
+    )
+  for r in results:
+    sections.append(f"## {r.region} own model weights (train + validate)\n\n" + weights_table(r.separate.model))
+  sections.append("## Pooled model weights (train + validate)\n\n" + weights_table(pooled.model))
+  return "\n\n".join(sections) + "\n"

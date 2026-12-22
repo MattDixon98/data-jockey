@@ -58,7 +58,7 @@ class Horse:
   slug: auto
   sex: auto
   foaled: auto
-  runners: list[Runner] = strawberry_django.field(description="Its rides in crawled UK/IRE races, newest first.")
+  runners: list[Runner] = strawberry_django.field(description="Its rides in crawled UK, Irish and US races, newest first.")
   form: list[HorseFormRun] = strawberry_django.field(
     description="Previous runs as listed on its racecards (newest first), including ones before the crawl began and abroad.",
   )
@@ -274,6 +274,7 @@ class ScorecardRow:
   period_type: auto
   period: auto
   race_group: auto
+  region: auto
   first_race: auto
   last_race: auto
   races: auto
@@ -313,6 +314,7 @@ class CalibrationBand:
   source: auto
   band: auto
   band_label: auto
+  region: auto
   runners: auto
   predicted: auto
   actual: auto

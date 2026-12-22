@@ -17,8 +17,9 @@ With a blend (model/blend.json, see data_jockey.models), blended_prob combines
 our probability with the market's for the same race and snapshot (softmax of
 model_weight x ln(model_prob) + market_weight x ln(market_prob)), and the flag
 is decided from it: when we disagree with the market, the blend says how far
-to trust us. Without one, or for a market it has no weights for, blended_prob
-is NULL and the flag uses model_prob.
+to trust us. Without one, for a market it has no weights for, or outside its
+region (models.BLEND_REGION, UK/IRE: it was fitted there), blended_prob is
+NULL and the flag uses model_prob.
 """
 
 from pyspark.sql import Column, DataFrame, Window
@@ -27,6 +28,7 @@ from pyspark.sql.functions import max as spark_max
 from pyspark.sql.functions import sum as spark_sum
 
 from data_jockey import conversions as conv
+from data_jockey.models import BLEND_REGION
 
 # Undervalued: a bet at the market price is worth at least this much on
 # average if our probability is right, we give it at least this chance, and
@@ -110,11 +112,16 @@ def market_name() -> Column:
 
 
 def blend_weight(blend: dict, key: str) -> Column:
-  """The blend's `key` weight for each row's market; NULL for a market it doesn't cover."""
+  """The blend's `key` weight for each row's market; NULL for a market it
+  doesn't cover and outside BLEND_REGION."""
   weight = lit(None).cast("double")
   for market, weights in blend["markets"].items():
     weight = when(col("market") == market, lit(float(weights[key]))).otherwise(weight)
-  return weight
+  in_region = col("region") == lit(BLEND_REGION)
+  return (
+    when(in_region, weight)
+    .otherwise(lit(None).cast("double"))
+  )
 
 
 def with_blend(df: DataFrame, blend: dict | None) -> DataFrame:
@@ -183,6 +190,7 @@ def select_model_value_columns() -> list[Column]:
     col("blend_version"),
     col("blended_prob"),
     blended_expected_value.alias("blended_expected_value"),
+    col("region"),
   ]
 
 

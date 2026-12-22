@@ -284,9 +284,14 @@ def test_distance_band(spark, yards, expected):
     ("SFT", "SOFT"),
     ("HVY", "HEAVY"),
     ("GF", "FIRM"),
+    ("FM", "FIRM"),
+    (" fm ", "FIRM"),
     ("ST", "STANDARD"),
     ("STS", "STANDARD"),
-    ("FST", None),
+    ("SLW", "STANDARD"),
+    ("FST", "DIRT_FAST"),
+    ("SLP", "DIRT_WET"),
+    ("XYZ", None),
     ("", None),
     (None, None),
   ],
@@ -296,30 +301,40 @@ def test_going_group(spark, raw, expected):
 
 
 @pytest.mark.parametrize(
-  "name, country_code, expected",
+  "name, expected",
   [
-    ("Tips For Every Race At raceday-ready.com Handicap Hurdle", "ENG", "HURDLE"),
-    ("Railway Bar Lismullen Hurdle (grade 2)", "Eire", "HURDLE"),
-    ("Boyle Sports Handicap Chase (GBB Race)", "ENG", "CHASE"),
-    ("INHSC Supporting Point-To-Points Hunters Chase", "Eire", "CHASE"),
-    ("Grand Steeplechase", "ENG", "CHASE"),
-    ("Paper Chase Handicap Hurdle", "ENG", "HURDLE"),
-    ("1664 Biere Open NH Flat Race (GBB Race)", "ENG", "N_H_FLAT"),
-    ("Sky Sports Racing Sky 415 Open NH Flat Race (AWT) (GBB Race)", "ENG", "N_H_FLAT"),
-    ("BAR 1 Betting Best Odds Guaranteed Overnight (Pro/Am) Flat Race", "Eire", "N_H_FLAT"),
-    ("Fairyhouse Christmas Party December 12th Point-To-Point Flat Race", "Eire", "N_H_FLAT"),
-    ("Kempton Bumper", "ENG", "N_H_FLAT"),
-    ("Irish Stallion Farms EBF Maiden", "Eire", "FLAT"),
-    ("Racing TV Handicap", "Scot", "FLAT"),
-    ("Prix De Vaumas - Attele - Group 3", "FR", None),
-    ("Race 1 - Claiming", "USA", None),
-    ("Some Handicap Hurdle", None, None),
-    (None, "ENG", None),
+    ("Tips For Every Race At raceday-ready.com Handicap Hurdle", "HURDLE"),
+    ("Railway Bar Lismullen Hurdle (grade 2)", "HURDLE"),
+    ("Boyle Sports Handicap Chase (GBB Race)", "CHASE"),
+    ("INHSC Supporting Point-To-Points Hunters Chase", "CHASE"),
+    ("Grand Steeplechase", "CHASE"),
+    ("Paper Chase Handicap Hurdle", "HURDLE"),
+    ("1664 Biere Open NH Flat Race (GBB Race)", "N_H_FLAT"),
+    ("Sky Sports Racing Sky 415 Open NH Flat Race (AWT) (GBB Race)", "N_H_FLAT"),
+    ("BAR 1 Betting Best Odds Guaranteed Overnight (Pro/Am) Flat Race", "N_H_FLAT"),
+    ("Fairyhouse Christmas Party December 12th Point-To-Point Flat Race", "N_H_FLAT"),
+    ("Kempton Bumper", "N_H_FLAT"),
+    ("Irish Stallion Farms EBF Maiden", "FLAT"),
+    ("Racing TV Handicap", "FLAT"),
+    # Abroad: France (gallops, jumps, trotting), the US, Hong Kong.
+    ("Prix De Vaumas - Attele - Group 3", "TROT"),
+    ("Prix Hommage Bernard Bancaud - Attele", "TROT"),
+    ("Prix De Marans - Monte", "TROT"),
+    ("Prix De Boadilla Del Monte Handicap", "FLAT"),
+    ("Prix Le Globe Trotteur Maiden Stakes", "FLAT"),
+    ("Prix Docteur Roger Simon Claiming Stakes - Awt", "FLAT"),
+    ("Prix Des Aconites Chase", "CHASE"),
+    ("Hubert De Navailles Cross Country Chase", "CHASE"),
+    ("Prix De Coye Claiming Hurdle", "HURDLE"),
+    ("Race 1 - Claiming", "FLAT"),
+    ("Race 3 - Peapack Handicap - Grade 2 Hurdle", "HURDLE"),
+    ("Bochk Cross-Border Services Handicap", "FLAT"),
+    (None, None),
   ],
 )
-def test_race_type(spark, name, country_code, expected):
-  df = spark.createDataFrame([(name, country_code)], "name string, country_code string")
-  assert df.select(c.race_type(col("name"), col("country_code"))).first()[0] == expected
+def test_race_type(spark, name, expected):
+  df = spark.createDataFrame([(name,)], "name string")
+  assert df.select(c.race_type(col("name"))).first()[0] == expected
 
 
 @pytest.mark.parametrize(
@@ -329,6 +344,7 @@ def test_race_type(spark, name, country_code, expected):
     ("HURDLE", "JUMPS"),
     ("CHASE", "JUMPS"),
     ("N_H_FLAT", "JUMPS"),
+    ("TROT", None),
     (None, None),
   ],
 )
