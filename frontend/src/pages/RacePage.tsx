@@ -35,7 +35,6 @@ export default function RacePage() {
   const favourites = marketFavourites(race?.runners ?? []);
   const where = race ? `${race.race_time} ${courseLabel(race.course)}`.trim() : null;
   usePageMeta(
-    race ? `${where}, ${longDate(race.race_date)}` : null,
     race ? `${done ? "Result" : "Racecard"} for the ${where} on ${longDate(race.race_date)}: ${race.name}, with our win odds next to the market's.` : null,
   );
 
