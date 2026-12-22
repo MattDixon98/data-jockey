@@ -84,6 +84,7 @@ def test_model_odds_price_every_runner_and_sum_to_one(request, fixture):
   built = request.getfixturevalue(fixture)
   odds = built["model_odds"]
   # UK_IRE and USA have a model (conftest: MODEL, US_MODEL): every runner of theirs is priced.
+  # FR has none in the fixtures, so its runners (the Fontainebleau race) get no model_odds.
   has_model = col("region").isin("UK_IRE", "USA")
   assert odds.count() == built["runner_features"].where(has_model).count()
   totals = odds.groupBy("race_id", "snapshot").agg(spark_sum("model_prob").alias("total")).collect()
