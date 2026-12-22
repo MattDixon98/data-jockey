@@ -9,7 +9,7 @@ import math
 import pytest
 from pyspark.sql.functions import col, expr, lit, to_date
 
-from conftest import FR_RACE, FRATAS, RACE_FILES, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_RACE, snapshot_json, table_rows
+from conftest import FR_GALLOP_RACE, FR_TROT_RACE, FRATAS, RACE_FILES, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_RACE, snapshot_json, table_rows
 from data_jockey import conversions, raw_schemas
 from data_jockey.build.runner_features.draw import draw_bias, draw_history
 from data_jockey.build.runner_features.horse_history import KNOWN_RUN_COLUMNS, horse_history, known_runs, own_runs
@@ -90,10 +90,12 @@ def test_runner_features_model_inputs_never_null(request, fixture):
 
 
 def test_runner_features_one_row_per_runner_in_modelled_regions(tables):
-  """The UK and US races (regions UK_IRE and USA), not the French one: one row per RUNNER."""
+  """The UK, US and French flat races (regions UK_IRE, USA and FR), not the
+  French trot: one row per RUNNER."""
   features = tables["runner_features"]
-  assert {r.race_id for r in features.select("race_id").distinct().collect()} == {UK_RACE, US_RACE}
-  for race_id in (UK_RACE, US_RACE):
+  modelled = {UK_RACE, US_RACE, FR_GALLOP_RACE}
+  assert {r.race_id for r in features.select("race_id").distinct().collect()} == modelled
+  for race_id in modelled:
     runners = table_rows(tables["runners"], race_id=race_id)
     assert features.where(col("race_id") == race_id).count() == sum(1 for r in runners if r["status"] == "RUNNER")
 
@@ -187,13 +189,14 @@ def test_runner_features_prize_drop(request, fixture):
 
 
 def test_runner_features_regions(tables):
-  """UK/IRE and US races are in runner_features, each with its region;
-  French (and other) races aren't."""
+  """UK/IRE, US and French gallops are in runner_features, each with its
+  region; French trotting (and other countries) isn't."""
   features = tables["runner_features"]
   regions = {r["race_id"]: r["region"] for r in features.select("race_id", "region").distinct().collect()}
   assert regions[UK_RACE] == "UK_IRE"
   assert regions[US_RACE] == "USA"
-  assert FR_RACE not in regions
+  assert regions[FR_GALLOP_RACE] == "FR"
+  assert FR_TROT_RACE not in regions
   assert features.where("region IS NULL").count() == 0
 
 
@@ -348,11 +351,11 @@ def test_own_runs_match_the_source_listing(tables):
   is like-for-like with listed history."""
   ours = own_runs(tables["runners"], tables["races"], tables["courses"])
   ours = {(r.horse_id, r.race_id): r.asDict() for r in ours.collect()}
-  assert {race_id for _, race_id in ours} == {UK_RACE, US_RACE}
+  assert {race_id for _, race_id in ours} == {UK_RACE, US_RACE, FR_GALLOP_RACE}
 
   # The listing has no beaten distances or times: everything else should agree.
   shared = [name for name in KNOWN_RUN_COLUMNS if name not in ("beaten_lengths", "speed_figure")]
-  listed = tables["horse_form"].where(col("race_id").isin(UK_RACE, US_RACE)).select(shared)
+  listed = tables["horse_form"].where(col("race_id").isin(UK_RACE, US_RACE, FR_GALLOP_RACE)).select(shared)
   listed = {(r.horse_id, r.race_id): r.asDict() for r in listed.collect()}
   assert ours
   assert set(ours) <= set(listed)
@@ -408,8 +411,8 @@ def test_known_runs_beaten_lengths(spark, tables):
   uk_race = {r.finish_position: r.beaten_lengths for r in known.where(col("race_id") == UK_RACE).collect()}
   # Ours: the pulled-up runner counts as the cap.
   assert uk_race == {1: 0.0, 2: pytest.approx(0.3), 3: pytest.approx(2.05), 4: pytest.approx(22.05), None: 30.0}
-  # Listed only (not our UK or US results): no distances, even for a non-finisher.
-  listed = known.where(~col("race_id").isin(UK_RACE, US_RACE))
+  # Listed only (not our own results): no distances, even for a non-finisher.
+  listed = known.where(~col("race_id").isin(UK_RACE, US_RACE, FR_GALLOP_RACE))
   assert listed.where(col("beaten_lengths").isNotNull()).count() == 0
 
 

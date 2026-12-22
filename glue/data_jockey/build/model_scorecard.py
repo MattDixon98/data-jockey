@@ -2,7 +2,7 @@
 model_calibration.
 
 Only out-of-sample rows (in_sample = false) of races that have been run, from
-model_value. Each region (runner_features.region: UK_IRE, USA) is graded on
+model_value. Each region (runner_features.region: UK_IRE, USA, FR) is graded on
 its own, by its own models, and all regions together. Two views of each race:
   after_race  the past rows: our odds vs SP, on the final field
   site_pick   the race-morning (today) row, or t-1 if there was no today
@@ -38,7 +38,7 @@ counts at its SP: no move.
 
 model_scorecard has one row per view, period (all time, each month, each
 day, each model version), race group (all, flat, jumps) and region (all,
-UK_IRE, USA); model_calibration one per view, source, band and region. With few races the
+UK_IRE, USA, FR); model_calibration one per view, source, band and region. With few races the
 numbers swing a lot by chance, so the flags carry a z-score and a 95% range
 on their return.
 """
@@ -162,7 +162,7 @@ def graded_view_rows(value: DataFrame, races: DataFrame, odds_history: DataFrame
 
 
 def with_regions(df: DataFrame) -> DataFrame:
-  """Each row twice: once with region "all", once with its own region (UK_IRE, USA)."""
+  """Each row twice: once with region "all", once with its own region (UK_IRE, USA, FR)."""
   regions = array(lit("all"), col("region"))
   return df.withColumn("region", explode(regions))
 

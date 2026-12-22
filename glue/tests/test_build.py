@@ -1,8 +1,9 @@
 """Builds every clean table from the fixtures and checks the results.
 
-Most tests use one day's past racecard (2026-11-10) and three of its races:
-947829 (a UK jumps race with non-runners and fallers), 948441 (French, with
-unplaced positions not recorded) and 948466 (USA).
+Most tests use one day's past racecard (2026-11-10) and four of its races:
+947829 (a UK jumps race with non-runners and fallers), 948441 (French trotting,
+with unplaced positions not recorded), 948432 (a French flat race) and 948466
+(USA).
 
 The snapshot tests use every crawl of two more races, with their racecards:
 948004 (Thurles, 2026-11-12: t-1, today and past) and 946551 (2026-11-14:
@@ -15,7 +16,7 @@ import shutil
 import pytest
 from pyspark.sql.functions import col
 
-from conftest import CARD_FILES, FIXTURES, FR_RACE, FRATAS, RACE_FILES, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_RACE
+from conftest import CARD_FILES, FIXTURES, FR_GALLOP_RACE, FR_TROT_RACE, FRATAS, RACE_FILES, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_RACE
 from conftest import build_tables, raw_json, snapshot_json, table_rows
 from data_jockey.tables import TABLE_KEYS, TABLES
 
@@ -42,8 +43,8 @@ def test_keys_are_unique_and_not_null(request, fixture, name):
 
 
 def test_row_counts_match_raw(tables):
-  raw = [raw_json(r) for r in (UK_RACE, FR_RACE, US_RACE)]
-  assert tables["races"].count() == 3
+  raw = [raw_json(r) for r in (UK_RACE, FR_TROT_RACE, FR_GALLOP_RACE, US_RACE)]
+  assert tables["races"].count() == 4
   assert tables["runners"].count() == sum(len(r["rides"]) for r in raw)
   assert tables["prizes"].count() == sum(len(r["prizes"]["prize"]) for r in raw)
   cards = json.loads(CARD_FILES[0].read_text())
@@ -91,7 +92,7 @@ def test_runner_conversions(tables):
 
 
 def test_unrecorded_positions_are_null_not_zero(tables):
-  fr = table_rows(tables["runners"], race_id=FR_RACE)
+  fr = table_rows(tables["runners"], race_id=FR_TROT_RACE)
   assert all(r["finish_position"] != 0 for r in fr)
   assert any(r["status"] == "RUNNER" and r["finish_position"] is None for r in fr)
 
@@ -108,7 +109,7 @@ def test_horse_form(tables):
   form = tables["horse_form"]
   raw_pairs = {
     (ride["horse"]["horse_reference"]["id"], pr["race_id"])
-    for race in (raw_json(r) for r in (UK_RACE, FR_RACE, US_RACE))
+    for race in (raw_json(r) for r in (UK_RACE, FR_TROT_RACE, FR_GALLOP_RACE, US_RACE))
     for ride in race["rides"]
     for pr in ride["horse"].get("previous_results") or []
   }
@@ -162,7 +163,7 @@ def test_race_type_prefers_source_run_type(spark):
   assert got == {1: "CHASE", 2: "FLAT", 3: "HURDLE", 4: "CHASE", 5: "TROT", 6: "HURDLE"}
 
 
-@pytest.mark.parametrize("race_id, expected", [(FR_RACE, "TROT"), (US_RACE, "FLAT")])
+@pytest.mark.parametrize("race_id, expected", [(FR_TROT_RACE, "TROT"), (FR_GALLOP_RACE, "FLAT"), (US_RACE, "FLAT")])
 def test_race_type_abroad(tables, race_id, expected):
   (race,) = table_rows(tables["races"], race_id=race_id)
   assert race["race_type"] == expected
@@ -324,8 +325,8 @@ def test_beaten_lengths_add_up_the_gaps(tables):
     (4, None, pytest.approx(22.05)),
     (None, "PulledUp", None),
   ]
-  # 948441 (France): positions but no distances, so nothing past the winner.
-  french = [lengths for position, _, lengths in _beaten_by_position(tables["runners"], FR_RACE) if position]
+  # 948441 (French trotting): positions but no distances, so nothing past the winner.
+  french = [lengths for position, _, lengths in _beaten_by_position(tables["runners"], FR_TROT_RACE) if position]
   assert french[0] == 0.0 and all(lengths is None for lengths in french[1:])
 
 

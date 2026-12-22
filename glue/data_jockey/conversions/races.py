@@ -36,10 +36,12 @@ GOING_GROUPS = {
 # Courses' country short_name for Great Britain and Ireland.
 UK_IRE_COUNTRY_CODES = ["ENG", "Scot", "Wale", "Nort", "Eire"]
 # The regions runner_features covers, each with its own model (models.MODEL_FOLDERS)
-# and served on the site. Other countries have too few races.
+# and served on the site: region -> country codes, gallops only (model_region).
+# Other countries have too few races (SAF, UAE) or no SP (HK): TODO.md, 22 Dec.
 MODEL_REGIONS = {
   "UK_IRE": UK_IRE_COUNTRY_CODES,
   "USA": ["USA"],
+  "FR": ["FR"],
 }
 # The last race-type word in a race name. Greedy `.*` makes it the last one, so
 # a sponsor's word earlier in the name doesn't count. "Flat Race" is how Irish
@@ -106,9 +108,14 @@ def going_group(going_shortcode: Column) -> Column:
   return lookup(upper(trim(going_shortcode)), GOING_GROUPS)
 
 
-def model_region(country_code: Column) -> Column:
-  """UK_IRE, USA (MODEL_REGIONS) or NULL for a country we don't model."""
-  region = when(country_code.isNull(), lit(None))
+def model_region(country_code: Column, race_type: Column) -> Column:
+  """UK_IRE, USA, FR (MODEL_REGIONS) or NULL for a race we don't model: a
+  country outside them, or trotting (TROT, a different sport; French only)."""
+  is_trot = race_type == "TROT"
+  region = (
+    when(country_code.isNull(), lit(None))
+    .when(is_trot, lit(None))
+  )
   for name, codes in MODEL_REGIONS.items():
     region = region.when(country_code.isin(codes), lit(name))
   return region.otherwise(lit(None))

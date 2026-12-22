@@ -11,8 +11,9 @@ from data_jockey.tables import TABLES, local_ddl
 # Real crawler output in the raw bucket's layout: {past,today,future}/{racecards,races}/date=*/
 FIXTURES = Path(__file__).parent / "fixtures"
 
-# One day's past racecard (2026-11-10) and three of its races: 947829 (UK
-# jumps), 948441 (France) and 948466 (USA). See test_build.py's docstring.
+# One day's past racecard (2026-11-10) and four of its races: 947829 (UK
+# jumps), 948441 (French trotting), 948432 (a French flat race) and 948466
+# (USA). See test_build.py's docstring.
 RACE_FILES = sorted(FIXTURES.glob("past/races/date=2026-11-10/*.json"))
 CARD_FILES = sorted(FIXTURES.glob("past/racecards/date=2026-11-10/*.json"))
 
@@ -24,7 +25,7 @@ SNAPSHOT_CARD_FILES = sorted(
   path for date in SNAPSHOT_DATES for path in FIXTURES.glob(f"*/racecards/date={date}/*.json")
 )
 
-UK_RACE, FR_RACE, US_RACE = 947829, 948441, 948466
+UK_RACE, FR_TROT_RACE, FR_GALLOP_RACE, US_RACE = 947829, 948441, 948432, 948466
 SETTLED_RACE, UPCOMING_RACE = 948004, 946551
 # Fratas: second past the post in 948004 and awarded the race.
 FRATAS = 1082171

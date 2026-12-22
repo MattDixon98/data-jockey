@@ -1,8 +1,8 @@
-"""The serving snapshot: the modelled regions' races (UK/IRE, USA) and the SQLite file the website reads.
+"""The serving snapshot: the modelled races (UK/IRE, USA, French gallops) and the SQLite file the website reads.
 
 Uses the same built tables as the other test files (conftest.py): 2026-11-10 has one UK race
-(947829) and two abroad (948441 France, 948466 USA); the snapshot fixtures
-(948004 Thurles, 946551 UK) have model rows.
+(947829) and three abroad (948441 French trotting, 948432 a French flat race, 948466 USA); the
+snapshot fixtures (948004 Thurles, 946551 UK) have model rows.
 """
 
 import json
@@ -11,10 +11,11 @@ import sqlite3
 import pytest
 from pyspark.sql.functions import col
 
+from conftest import FR_GALLOP_RACE, FR_TROT_RACE, UK_RACE, US_RACE
 from data_jockey import serving
 from data_jockey.tables import TABLE_KEYS, ddl_columns
 
-UK_RACE, FR_RACE, US_RACE = 947829, 948441, 948466
+SERVED_RACES = {UK_RACE, US_RACE, FR_GALLOP_RACE}
 BUILT_AT = "2026-11-16T07:10:00+00:00"
 
 
@@ -38,18 +39,28 @@ def snapshot_file(request, tmp_path_factory):
   connection.close()
 
 
-def test_only_modelled_regions_races(tables, served):
-  assert _ids(tables["races"], "race_id") >= {UK_RACE, FR_RACE, US_RACE}
-  assert _ids(served["races"], "race_id") == {UK_RACE, US_RACE}
-  assert _ids(served["courses"], "country_code") <= set(serving.SITE_COUNTRY_CODES)
-  assert "USA" in _ids(served["courses"], "country_code")
+def test_only_modelled_races(tables, served):
+  """French flat races are served, French trotting isn't (nor its meeting or course)."""
+  assert _ids(tables["races"], "race_id") >= SERVED_RACES | {FR_TROT_RACE}
+  assert _ids(served["races"], "race_id") == SERVED_RACES
+  assert _ids(served["courses"], "country_code") == {"ENG", "USA", "FR"}
+
+
+def test_meetings_and_courses_only_with_a_served_race(tables, served):
+  """The racecard lists every meeting that day; only those with a served race are kept."""
+  races = served["races"]
+  assert _ids(served["meetings"], "meeting_id") == _ids(races, "meeting_id")
+  assert _ids(served["courses"], "course_id") == _ids(races, "course_id")
+  (trot,) = tables["races"].where(col("race_id") == FR_TROT_RACE).collect()
+  assert trot.meeting_id not in _ids(served["meetings"], "meeting_id")
+  assert trot.course_id not in _ids(served["courses"], "course_id")
 
 
 @pytest.mark.parametrize("name", serving.RACE_TABLES)
 def test_race_tables_follow_the_races(tables, served, name):
   kept = served[name]
-  assert _ids(kept, "race_id") <= {UK_RACE, US_RACE}
-  expected = tables[name].where(col("race_id").isin(UK_RACE, US_RACE)).count()
+  assert _ids(kept, "race_id") <= SERVED_RACES
+  expected = tables[name].where(col("race_id").isin(*SERVED_RACES)).count()
   assert kept.count() == expected
 
 
@@ -67,11 +78,6 @@ def test_horse_form_keeps_runs_abroad(tables, served):
   assert _ids(form, "horse_id") <= horses
   expected = tables["horse_form"].where(col("horse_id").isin(list(horses))).count()
   assert form.count() == expected > 0
-
-
-def test_meetings_only_at_served_courses(served):
-  assert _ids(served["meetings"], "course_id") <= _ids(served["courses"], "course_id")
-  assert served["meetings"].count() > 0
 
 
 def test_columns_keep_the_clean_tables_order(served):

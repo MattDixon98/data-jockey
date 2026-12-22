@@ -141,7 +141,7 @@ def rides(races: DataFrame, *race_columns: Column) -> DataFrame:
 def complete_runs(runners: DataFrame, races: DataFrame, *race_columns: Column | str) -> DataFrame:
   """Each past RUNNER of a complete race in a modelled region (our own
   results), with race_columns from its race."""
-  is_modelled = conv.model_region(col("country_code")).isNotNull()
+  is_modelled = conv.model_region(col("country_code"), col("race_type")).isNotNull()
   is_complete = col("result_status") == "complete"
   is_past_runner = (col("snapshot") == "past") & (col("status") == "RUNNER")
   complete_races = races.where(is_modelled & is_complete).select("race_id", *race_columns)
