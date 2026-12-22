@@ -262,7 +262,7 @@ export default function Home() {
   const today = todayUk();
   const date = params.get("date") ?? today;
   const meetings = useMeetings(date);
-  usePageMeta(params.has("date") ? `Racing on ${longDate(date)}` : null);
+  usePageMeta();
   // Changing day drops the course filter: that course may not race on the new day.
   const go = (to: string) => setParams(to === today ? {} : { date: to });
   // Races crawled 2 or 3 days ahead (t-2, t-3) have no market prices yet, so

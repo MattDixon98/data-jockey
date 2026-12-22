@@ -17,7 +17,7 @@ const REGIONS = [
 export default function Scorecard() {
   const [region, setRegion] = useState("all");
   const query = useScorecardTotals("after_race");
-  usePageMeta("Track record", "How Data Jockey's win odds have done against the starting price on UK, Irish, US and French races the model wasn't trained on.");
+  usePageMeta("How Data Jockey's win odds have done against the starting price on UK, Irish, US and French races the model wasn't trained on.");
   const row = (query.data ?? []).find((total) => total.race_group === "all" && total.region === region);
 
   return (

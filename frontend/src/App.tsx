@@ -10,7 +10,7 @@ import RacePage from "./pages/RacePage";
 import Scorecard from "./pages/Scorecard";
 
 function NotFound() {
-  usePageMeta("Page not found");
+  usePageMeta();
   return <p>Page not found.</p>;
 }
 
