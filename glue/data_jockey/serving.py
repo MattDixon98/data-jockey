@@ -10,7 +10,7 @@ Two steps, kept apart like the rest of the package:
   regions we model (conversions.MODEL_REGIONS: UK/IRE and the USA) and what
   hangs off them (runners, prizes, odds, model rows, the horses, jockeys and
   trainers that ran in them, and those horses' form, which can include races
-  elsewhere). The model scorecard and calibration are UK/IRE only already.
+  elsewhere). The model scorecard and calibration cover only modelled regions already.
   runner_features (model inputs) is left out: the site shows model_value.
 - `write_sqlite()`: writes the DataFrames to a local SQLite file.
 

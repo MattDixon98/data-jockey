@@ -606,13 +606,30 @@ def test_the_blend_only_applies_to_uk_ire(tables):
   assert by_region == {"UK_IRE": {False}, "USA": {True}}
 
 
-def test_the_scorecard_leaves_out_other_regions(tables):
+def test_the_scorecard_grades_each_region_on_its_own(tables):
   older_us = {**OLDER_MODEL, "region": "USA"}
   odds = model_odds(tables["runner_features"], [OLDER_MODEL, older_us])
   value = model_value(odds, tables["odds_snapshots"], tables["runners"], tables["races"])
-  assert {r.race_id for r in value.where(~col("in_sample")).select("race_id").distinct().collect()} >= {UK_RACE, US_RACE}
   graded = graded_view_rows(value, tables["races"], tables["odds_history"])
-  assert {r.race_id for r in graded.select("race_id").distinct().collect()} == {UK_RACE}
+  regions = {(r.race_id, r.region) for r in graded.select("race_id", "region").distinct().collect()}
+  assert regions == {(UK_RACE, "UK_IRE"), (US_RACE, "USA")}
+
+  cards = {
+    r.region: r for r in model_scorecard(graded).collect()
+    if r.view == "after_race" and r.period_type == "all" and r.race_group == "all"
+  }
+  assert {region: card.races for region, card in cards.items()} == {"all": 2, "UK_IRE": 1, "USA": 1}
+  assert cards["all"].bets == cards["UK_IRE"].bets + cards["USA"].bets
+  if cards["all"].bets:
+    assert cards["all"].profit_units == pytest.approx(
+      (cards["UK_IRE"].profit_units or 0) + (cards["USA"].profit_units or 0)
+    )
+
+  calibration = model_calibration(graded).collect()
+  for region in ("UK_IRE", "USA"):
+    runners = graded.where((col("view") == "after_race") & (col("region") == region)).count()
+    bands = [r for r in calibration if r.view == "after_race" and r.source == "model" and r.region == region]
+    assert sum(r.runners for r in bands) == runners
 
 
 def test_runner_features_ratings_compare_within_race_type(snapshot_tables):
@@ -1318,7 +1335,7 @@ def test_scorecard_numbers_match_the_rows(out_of_sample):
     rows = graded.where(col("view") == view).collect()
     (card,) = [
       r for r in scorecard.where(col("view") == view).collect()
-      if r.period_type == "all" and r.race_group == "all"
+      if r.period_type == "all" and r.race_group == "all" and r.region == "all"
     ]
     winner = next(r for r in rows if r.won)
     assert card.races == 1 and card.runners == len(rows)
@@ -1347,7 +1364,7 @@ def test_closing_line_value_matches_the_rows(out_of_sample):
   _, graded = out_of_sample
   cards = {
     r.view: r for r in model_scorecard(graded).collect()
-    if r.period_type == "all" and r.race_group == "all"
+    if r.period_type == "all" and r.race_group == "all" and r.region == "all"
   }
 
   # After the race the market is SP: nothing to move from.
@@ -1397,17 +1414,18 @@ def test_opening_show_falls_back_to_sp(out_of_sample, snapshot_tables):
   assert rows and all(r.open_prob == pytest.approx(r.sp_prob) for r in rows)
   card = next(
     r for r in model_scorecard(graded).collect()
-    if r.view == "site_pick" and r.period_type == "all" and r.race_group == "all"
+    if r.view == "site_pick" and r.period_type == "all" and r.race_group == "all" and r.region == "all"
   )
   assert card.open_moved_runners is None
 
 
 def test_scorecard_breakdowns(out_of_sample):
   _, graded = out_of_sample
-  keys = {(r.period_type, r.period, r.race_group) for r in model_scorecard(graded).collect()}
+  keys = {(r.period_type, r.period, r.race_group, r.region) for r in model_scorecard(graded).collect()}
   periods = {("all", "all"), ("month", "2026-11"), ("day", "2026-11-12"), ("model_version", "2026-11-10")}
   groups = {"all", "jumps"}  # 948004 is a hurdle race
-  assert keys == {(pt, p, g) for pt, p in periods for g in groups}
+  regions = {"all", "UK_IRE"}  # and in England
+  assert keys == {(pt, p, g, r) for pt, p in periods for g in groups for r in regions}
 
 
 def test_calibration_covers_every_graded_runner(out_of_sample):
@@ -1416,7 +1434,7 @@ def test_calibration_covers_every_graded_runner(out_of_sample):
   for view in ("after_race", "site_pick"):
     runners = graded.where(col("view") == view).count()
     for source in ("model", "market"):
-      bands = [r for r in calibration if r.view == view and r.source == source]
+      bands = [r for r in calibration if r.view == view and r.source == source and r.region == "all"]
       assert sum(r.runners for r in bands) == runners
       assert all(r.band_label and 0 <= r.actual <= 1 for r in bands)
 

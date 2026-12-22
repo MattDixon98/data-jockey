@@ -374,13 +374,13 @@ TABLES: dict[str, str] = {
           blend_version       STRING  COMMENT 'Which blend (model/blend.json) gave blended_prob; NULL without one',
           blended_prob        DOUBLE  COMMENT 'Our probability and the market probability combined, sums to 1 per race and snapshot; the flag uses it when set',
           blended_expected_value DOUBLE COMMENT 'blended_prob x market decimal odds - 1',
-          region              STRING  COMMENT 'UK_IRE or USA; the blend and the scorecard are UK_IRE only'
+          region              STRING  COMMENT 'UK_IRE or USA; the blend is UK_IRE only'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,
-  # How good our odds and undervalued picks have been, out of sample, on UK/IRE
-  # races (see build/model_scorecard.py). One row per view (after_race = vs SP on the
-  # final field, site_pick = the race-morning flag), period and race group.
+  # How good our odds and undervalued picks have been, out of sample (see
+  # build/model_scorecard.py). One row per view (after_race = vs SP on the
+  # final field, site_pick = the race-morning flag), period, race group and region.
   "model_scorecard": """
       CREATE TABLE IF NOT EXISTS {db}.model_scorecard (
           view                  STRING  COMMENT 'after_race (vs SP) or site_pick (race-morning row, else t-1)',
@@ -417,7 +417,8 @@ TABLES: dict[str, str] = {
           moved_our_way_z         DOUBLE  COMMENT '(moved_our_way - 0.5) / its standard error; above ~2 is unlikely to be luck',
           open_moved_runners      BIGINT  COMMENT 'site_pick: runners we disagreed with the on-course opening show about whose price moved by SP',
           open_moved_our_way      DOUBLE  COMMENT 'Share of open_moved_runners that moved our way; 0.5 = nothing the on-course market lacks',
-          open_moved_our_way_z    DOUBLE  COMMENT '(open_moved_our_way - 0.5) / its standard error'
+          open_moved_our_way_z    DOUBLE  COMMENT '(open_moved_our_way - 0.5) / its standard error',
+          region                  STRING  COMMENT 'all, UK_IRE or USA (each graded by its own models)'
       ) USING iceberg
   """,
   # Calibration, all time: runners grouped by the probability we (or the
@@ -430,7 +431,8 @@ TABLES: dict[str, str] = {
           band_label    STRING,
           runners       BIGINT,
           predicted     DOUBLE  COMMENT 'Average probability given',
-          actual        DOUBLE  COMMENT 'Share that won'
+          actual        DOUBLE  COMMENT 'Share that won',
+          region        STRING  COMMENT 'all, UK_IRE or USA'
       ) USING iceberg
   """,
 }
@@ -452,8 +454,8 @@ TABLE_KEYS: dict[str, list[str]] = {
   "runner_features": ["ride_id", "snapshot"],
   "model_odds": ["ride_id", "snapshot"],
   "model_value": ["ride_id", "snapshot"],
-  "model_scorecard": ["view", "period_type", "period", "race_group"],
-  "model_calibration": ["view", "source", "band"],
+  "model_scorecard": ["view", "period_type", "period", "race_group", "region"],
+  "model_calibration": ["view", "source", "band", "region"],
 }
 
 

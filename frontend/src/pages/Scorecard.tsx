@@ -1,28 +1,35 @@
 import { useState } from "react";
 
-import { useDailyScorecard, useScorecard } from "../api";
+import { useDailyScorecard, useScorecardTotals } from "../api";
 import { Choice } from "../choice";
 import { Status } from "../components";
 import { percent, signedPercent } from "../format";
 import { usePageMeta } from "../meta";
 import { RoiChart, lastYear, roiByDay } from "../roi";
 
+const REGIONS = [
+  { key: "all", label: "All" },
+  { key: "UK_IRE", label: "UK & Ireland" },
+  { key: "USA", label: "USA" },
+];
+
 export default function Scorecard() {
-  const query = useScorecard();
-  usePageMeta("Track record", "How Data Jockey's win odds have done against the starting price on UK and Irish races the model wasn't trained on.");
-  const rows = (query.data ?? []).filter(
-    (row) => row.period_type === "all" && row.view === "after_race" && row.race_group === "all",
-  );
-  const row = rows[0];
+  const [region, setRegion] = useState("all");
+  const query = useScorecardTotals("after_race");
+  usePageMeta("Track record", "How Data Jockey's win odds have done against the starting price on UK, Irish and US races the model wasn't trained on.");
+  const row = (query.data ?? []).find((total) => total.race_group === "all" && total.region === region);
 
   return (
     <>
       <h1>Track record</h1>
       <p className="muted">
-        How our win odds have done on UK and Irish races they weren't trained on, judged against the starting
-        price. Lower log-loss is better; the market is the bar to beat. US races have their own, newer model,
-        not graded here yet.
+        How our win odds have done on races they weren't trained on, judged against the starting price. Lower
+        log-loss is better; the market is the bar to beat. UK and Irish races and US races each have their own
+        model, graded on its own.
       </p>
+      <div className="controls">
+        <Choice options={REGIONS} value={region} onChange={setRegion} />
+      </div>
       <Status query={query}>
         {row ? (
           <section className="panel">
@@ -64,7 +71,7 @@ export default function Scorecard() {
           <p>No results yet.</p>
         )}
       </Status>
-      <TopPickRoi />
+      <TopPickRoi region={region} />
     </>
   );
 }
@@ -74,17 +81,19 @@ const VIEWS = [
   { key: "site_pick", label: "Race morning", hint: "market = forecast" },
 ];
 
-/** Top-pick ROI by race day, ours vs the market's favourite. */
-function TopPickRoi() {
+/** Top-pick ROI by race day, ours vs the market's favourite, in one region (or all). */
+function TopPickRoi({ region }: { region: string }) {
   const [view, setView] = useState("after_race");
   const [group, setGroup] = useState("all");
   const [cumulative, setCumulative] = useState(false);
-  const query = useDailyScorecard(view);
+  const query = useDailyScorecard(view, region);
   const rows = query.data ?? [];
   const groups = [...new Set(rows.map((row) => row.race_group))].sort(
     (a, b) => Number(a !== "all") - Number(b !== "all") || a.localeCompare(b),
   );
-  const dayRows = rows.filter((row) => row.race_group === group);
+  // A group the region doesn't have (no jumps in the USA) shows them all.
+  const shownGroup = groups.includes(group) ? group : "all";
+  const dayRows = rows.filter((row) => row.race_group === shownGroup);
   const allPoints = roiByDay(dayRows, cumulative);
   const points = lastYear(allPoints);
   const races = points.reduce((total, point) => total + point.races, 0);
@@ -105,7 +114,7 @@ function TopPickRoi() {
         {groups.length > 1 && (
           <Choice
             options={groups.map((g) => ({ key: g, label: g.charAt(0).toUpperCase() + g.slice(1) }))}
-            value={group}
+            value={shownGroup}
             onChange={setGroup}
           />
         )}

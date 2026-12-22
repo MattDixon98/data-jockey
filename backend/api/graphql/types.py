@@ -274,6 +274,7 @@ class ScorecardRow:
   period_type: auto
   period: auto
   race_group: auto
+  region: auto
   first_race: auto
   last_race: auto
   races: auto
@@ -313,6 +314,7 @@ class CalibrationBand:
   source: auto
   band: auto
   band_label: auto
+  region: auto
   runners: auto
   predicted: auto
   actual: auto

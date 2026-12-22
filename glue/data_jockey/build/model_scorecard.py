@@ -1,9 +1,9 @@
 """How good our odds and our undervalued picks have been: model_scorecard and
 model_calibration.
 
-Only out-of-sample rows (in_sample = false) of UK/IRE races (SCORECARD_REGION:
-the site's track record; other regions' models are graded later, on their
-own) that have been run, from model_value. Two views of each race:
+Only out-of-sample rows (in_sample = false) of races that have been run, from
+model_value. Each region (runner_features.region: UK_IRE, USA) is graded on
+its own, by its own models, and all regions together. Two views of each race:
   after_race  the past rows: our odds vs SP, on the final field
   site_pick   the race-morning (today) row, or t-1 if there was no today
               crawl: what the site showed before the race
@@ -37,7 +37,8 @@ site_pick only). A runner with no show (it happens, even to fancied ones)
 counts at its SP: no move.
 
 model_scorecard has one row per view, period (all time, each month, each
-day, each model version) and race group (all, flat, jumps). With few races the
+day, each model version), race group (all, flat, jumps) and region (all,
+UK_IRE, USA); model_calibration one per view, source, band and region. With few races the
 numbers swing a lot by chance, so the flags carry a z-score and a 95% range
 on their return.
 """
@@ -71,8 +72,6 @@ from data_jockey.build.model_value import with_market_probabilities
 CALIBRATION_BANDS = [0.0, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0]
 # 95% of a normal distribution lies within this many standard errors.
 Z_95 = 1.96
-# The region graded (runner_features.region); the US model's rows are left out.
-SCORECARD_REGION = "UK_IRE"
 
 
 # --- The two views ----------------------------------------------------------
@@ -125,7 +124,6 @@ def graded_view_rows(value: DataFrame, races: DataFrame, odds_history: DataFrame
   winner among the view's runners), with each runner's SP and SP probability,
   its opening-show probability, our and the market's rank in the race, and its
   race group."""
-  value = value.where(col("region") == lit(SCORECARD_REGION))
   after_race = value.where(col("snapshot") == "past").withColumn("view", lit("after_race"))
   df = after_race.unionByName(site_pick_rows(value))
   df = df.where(~col("in_sample") & col("won").isNotNull())
@@ -163,8 +161,14 @@ def graded_view_rows(value: DataFrame, races: DataFrame, odds_history: DataFrame
 # --- model_scorecard --------------------------------------------------------
 
 
+def with_regions(df: DataFrame) -> DataFrame:
+  """Each row twice: once with region "all", once with its own region (UK_IRE, USA)."""
+  regions = array(lit("all"), col("region"))
+  return df.withColumn("region", explode(regions))
+
+
 def with_breakdowns(df: DataFrame) -> DataFrame:
-  """Each row once per period (all time, its month, its day, its model version) and race group (all, and its own flat/jumps): eight copies, ready to group."""
+  """Each row once per period (all time, its month, its day, its model version), race group (all, and its own flat/jumps) and region (all, and its own): sixteen copies, ready to group."""
   periods = array(
     struct(lit("all").alias("period_type"), lit("all").alias("period")),
     struct(lit("month").alias("period_type"), date_format("race_date", "yyyy-MM").alias("period")),
@@ -177,7 +181,7 @@ def with_breakdowns(df: DataFrame) -> DataFrame:
     "*",
     col("_period.period_type").alias("period_type"),
     col("_period.period").alias("period"),
-  ).drop("_period", "race_group").withColumnRenamed("_group", "race_group")
+  ).drop("_period", "race_group").withColumnRenamed("_group", "race_group").transform(with_regions)
 
 
 def with_top_pick_stakes(df: DataFrame) -> DataFrame:
@@ -290,6 +294,7 @@ def select_scorecard_columns() -> list[Column]:
     col("period_type"),
     col("period"),
     col("race_group"),
+    col("region"),
     col("first_race"),
     col("last_race"),
     races.alias("races"),
@@ -325,9 +330,9 @@ def select_scorecard_columns() -> list[Column]:
 
 
 def model_scorecard(graded: DataFrame) -> DataFrame:
-  """One row per view, period and race group. Takes graded_view_rows()."""
+  """One row per view, period, race group and region. Takes graded_view_rows()."""
   df = with_breakdowns(with_top_pick_stakes(graded))
-  df = df.groupBy("view", "period_type", "period", "race_group").agg(*select_scorecard_aggregates())
+  df = df.groupBy("view", "period_type", "period", "race_group", "region").agg(*select_scorecard_aggregates())
   return df.select(select_scorecard_columns())
 
 
@@ -352,16 +357,17 @@ def band_label(band: Column) -> Column:
 
 
 def model_calibration(graded: DataFrame) -> DataFrame:
-  """All time, per view: runners grouped by the probability we gave them, and
-  by the probability the view's market gave them, with how often they won."""
+  """All time, per view and region (all, and each one): runners grouped by
+  the probability we gave them, and by the probability the view's market gave
+  them, with how often they won."""
   sources = array(
     struct(lit("model").alias("source"), col("model_prob").alias("prob")),
     struct(lit("market").alias("source"), col("market_prob").alias("prob")),
   )
-  df = graded.withColumn("_source", explode(sources))
-  df = df.select("view", "won", col("_source.source").alias("source"), col("_source.prob").alias("prob"))
+  df = with_regions(graded).withColumn("_source", explode(sources))
+  df = df.select("view", "region", "won", col("_source.source").alias("source"), col("_source.prob").alias("prob"))
   df = df.withColumn("band", probability_band(col("prob")))
-  df = df.groupBy("view", "source", "band").agg(
+  df = df.groupBy("view", "source", "band", "region").agg(
     count(lit(1)).alias("runners"),
     avg("prob").alias("predicted"),
     avg(col("won").cast("double")).alias("actual"),

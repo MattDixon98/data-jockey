@@ -31,7 +31,7 @@ const isOurPick = (pick: Pick): boolean => isOurFavourite(pick);
  * them on race morning (site_pick), all races. Nothing until the track record loads. */
 function VersusMarket() {
   const query = useScorecardTotals("site_pick");
-  const row = query.data?.find((total) => total.race_group === "all");
+  const row = query.data?.find((total) => total.race_group === "all" && total.region === "all");
   if (row?.top_pick_roi_model == null || row.top_pick_roi_market == null) return null;
   const difference = row.top_pick_roi_model - row.top_pick_roi_market;
   const title = `Backing our top pick in every race at SP: ${signedPercent(row.top_pick_roi_model)}; the market favourite: ${signedPercent(row.top_pick_roi_market)} (${row.races} races).`;

@@ -124,13 +124,15 @@ class Query:
   def trainers(self, name: str) -> list[Trainer]:
     return queries.name_search(models.Trainer, name)
 
-  @strawberry_django.field(description="The track record: one row per view, period and race group.")
-  def scorecard(self, view: str | None = None, period_type: str | None = None) -> list[ScorecardRow]:
-    return queries.scorecard(view, period_type)
+  @strawberry_django.field(description="The track record: one row per view, period, race group and region.")
+  def scorecard(
+    self, view: str | None = None, period_type: str | None = None, region: str | None = None
+  ) -> list[ScorecardRow]:
+    return queries.scorecard(view, period_type, region)
 
   @strawberry_django.field(description="Calibration bands, ours and the market's.")
-  def calibration(self, view: str | None = None) -> list[CalibrationBand]:
-    return queries.calibration(view)
+  def calibration(self, view: str | None = None, region: str | None = None) -> list[CalibrationBand]:
+    return queries.calibration(view, region)
 
 
 def _extensions():

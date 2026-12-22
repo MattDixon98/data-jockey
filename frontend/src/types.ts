@@ -102,6 +102,8 @@ export interface ScorecardRow {
   period_type: string;
   period: string;
   race_group: string;
+  /** all, UK_IRE or USA: each region graded by its own models. */
+  region: string;
   first_race: string;
   last_race: string;
   races: number;

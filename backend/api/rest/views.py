@@ -242,13 +242,13 @@ class TrainerDetailView(DetailView):
 @extend_schema_view(get=extend_schema(parameters=[serializers.ScorecardParams]))
 class ScorecardView(ListView):
   """The track record: how our odds and undervalued picks have done out of
-  sample, one row per view, period and race group."""
+  sample, one row per view, period, race group and region."""
   serializer_class = serializers.ScorecardRowSerializer
   params_class = serializers.ScorecardParams
   pagination_class = None
 
   def get_queryset(self):
-    return queries.scorecard(self.params.get("view"), self.params.get("period_type"))
+    return queries.scorecard(self.params.get("view"), self.params.get("period_type"), self.params.get("region"))
 
 
 @extend_schema_view(get=extend_schema(parameters=[serializers.CalibrationParams]))
@@ -259,7 +259,7 @@ class CalibrationView(ListView):
   pagination_class = None
 
   def get_queryset(self):
-    return queries.calibration(self.params.get("view"))
+    return queries.calibration(self.params.get("view"), self.params.get("region"))
 
 
 ROOT_LINKS = [

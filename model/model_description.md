@@ -194,7 +194,7 @@ that let the US weigh some features differently: the separate US model was clear
 log-loss per race with only the ratings allowed to differ, 0.009 with sixteen features), and pooling didn't help
 UK races. US racing reads differently (time off bends the other way, ratings are on another scale, form and
 market history count for less). The US data only starts in August 2026, so its test window is six weeks, not
-twelve. The undervalued blend and the scorecard are UK/Irish only for now.
+twelve. Both regions get undervalued flags and their own scorecard; the blend is UK/Irish only for now.
 
 **No look-ahead in the history.** Upcoming races use the latest model. Past races are recalculated daily but
 keep the model that was live when they were run, so no model ever scores races from its own training data.

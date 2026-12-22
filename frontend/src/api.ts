@@ -19,21 +19,18 @@ export const useUndervalued = (date: string) =>
 export const useRace = (raceId: string) =>
   useQuery({ queryKey: ["race", raceId], queryFn: () => get<RaceDetail>(`races/${raceId}/`) });
 
-export const useScorecard = () =>
-  useQuery({ queryKey: ["scorecard"], queryFn: () => get<ScorecardRow[]>("scorecard/") });
-
-/** The whole-record rows (period_type=all), for one view: one per race group. */
+/** The whole-record rows (period_type=all), for one view: one per race group and region. */
 export const useScorecardTotals = (view: string) =>
   useQuery({
     queryKey: ["scorecard", "all", view],
     queryFn: () => get<ScorecardRow[]>(`scorecard/?view=${view}&period_type=all`),
   });
 
-/** One row per race day and race group, for one view (after_race or site_pick). */
-export const useDailyScorecard = (view: string) =>
+/** One row per race day and race group, for one view (after_race or site_pick) and region. */
+export const useDailyScorecard = (view: string, region: string) =>
   useQuery({
-    queryKey: ["scorecard", "day", view],
-    queryFn: () => get<ScorecardRow[]>(`scorecard/?view=${view}&period_type=day`),
+    queryKey: ["scorecard", "day", view, region],
+    queryFn: () => get<ScorecardRow[]>(`scorecard/?view=${view}&period_type=day&region=${region}`),
   });
 
 export const useSnapshotInfo = () =>

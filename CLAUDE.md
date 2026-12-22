@@ -182,7 +182,8 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
 per region (`runner_features.region`: UK_IRE, USA; a JSON's `region`, none = UK_IRE), each region's runners by
 its own models only, each race by the newest one trained only on earlier races; the job reads each region's
 folder under `--model_location` (`models.MODEL_FOLDERS`: UK_IRE at the top, `usa/`), and if that fails it still
-writes every other table and fails at the end. The blend and the scorecard/calibration are UK_IRE only.
+writes every other table and fails at the end. The blend is UK_IRE only; every region gets undervalued flags, and the
+scorecard/calibration grade each region on its own (`region` all, UK_IRE, USA).
 `model_value` puts our probability next to the market's (SP for past rows, the forecast for t-1/today; margin
 removed with Shin's method, `conversions.shin_z`) with the undervalued flag, decided on `blended_prob` when
 `model/blend.json` exists (softmax of a x ln(ours) + b x ln(market) per market; fitted and published or removed
@@ -194,7 +195,7 @@ Tables and their keys: courses(course_id), meetings(meeting_id), races(race_id),
 runners(ride_id), horses(horse_id), jockeys(jockey_id), trainers(trainer_id),
 prizes(race_id, position), horse_form(horse_id, race_id), odds_snapshots(ride_id, snapshot),
 odds_history(ride_id, seq), runner_features(ride_id, snapshot), model_odds(ride_id, snapshot), model_value(ride_id, snapshot),
-model_scorecard(view, period_type, period, race_group), model_calibration(view, source, band). `horse_form` comes from each runner's `previous_results` (reaches back before the crawl began);
+model_scorecard(view, period_type, period, race_group, region), model_calibration(view, source, band, region). `horse_form` comes from each runner's `previous_results` (reaches back before the crawl began);
 runner_features' horse history (`known_runs`) prefers our own result for each crawled UK/IRE race, then that. `odds_snapshots` is the only table built
 from **every** race file (one row per priced crawl: t-N/today forecast prices, past = SP);
 `odds_history` is past's `betting.historical_odds`, the on-course prices, seq 1 = opening show.

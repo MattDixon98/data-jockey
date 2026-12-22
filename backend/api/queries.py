@@ -37,8 +37,8 @@ RUNNER_ORDER = ("-race_date", "cloth_number")
 PRIZE_ORDER = ("position",)
 FORM_ORDER = ("-race_date", "-race_time")
 ODDS_MOVE_ORDER = ("seq",)
-SCORECARD_ORDER = ("view", "period_type", "period", "race_group")
-CALIBRATION_ORDER = ("view", "source", "band")
+SCORECARD_ORDER = ("view", "period_type", "period", "race_group", "region")
+CALIBRATION_ORDER = ("view", "source", "band", "region")
 
 # Name searches shorter than this would match most of the table.
 MIN_SEARCH_LENGTH = 3
@@ -106,8 +106,10 @@ def name_search(model, name: str):
   return model.objects.filter(name__icontains=name).order_by("name")
 
 
-def scorecard(view: str | None = None, period_type: str | None = None):
+def scorecard(view: str | None = None, period_type: str | None = None, region: str | None = None):
   rows = models.ModelScorecard.objects.order_by(*SCORECARD_ORDER)
+  if region:
+    rows = rows.filter(region=region)
   if view:
     rows = rows.filter(view=view)
   if period_type:
@@ -115,8 +117,10 @@ def scorecard(view: str | None = None, period_type: str | None = None):
   return rows
 
 
-def calibration(view: str | None = None):
+def calibration(view: str | None = None, region: str | None = None):
   rows = models.ModelCalibration.objects.order_by(*CALIBRATION_ORDER)
+  if region:
+    rows = rows.filter(region=region)
   if view:
     rows = rows.filter(view=view)
   return rows
