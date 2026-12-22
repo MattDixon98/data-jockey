@@ -5,8 +5,8 @@ so the past snapshot's rows (the model's training data) see exactly what a
 t-1 crawl of the same race would have seen. The source's form figures and
 last_ran_days are not used: in a past file they already include the race.
 
-Races in a modelled region only (`conversions.model_region`: UK_IRE and USA,
-named in `region`); each region has its own model. Only rides that are
+Races in a modelled region only (`conversions.model_region`: UK_IRE, USA and
+FR gallops, named in `region`); each region has its own model. Only rides that are
 RUNNERs at that snapshot, built from every snapshot's file: entries come and
 go between t-3 and the off, and the field features follow them.
 

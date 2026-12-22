@@ -4,7 +4,7 @@ locally for a dry run).
 Each region (REGIONS, runner_features.region) has its own model, trained,
 tested and promoted on its own races. S3 layout under the clean bucket
 (`model_prefix`, default model/), per region folder (UK_IRE at the top, where
-it has always been; USA in usa/):
+it has always been; USA in usa/, FR in fr/):
   current.json                  the latest promoted weights
   promoted/<YYYY-MM-DD>.json    every promoted model, kept: the daily rebuild prices
                                 each race with the newest one trained before it
@@ -53,6 +53,9 @@ REGIONS = [
   # US data starts Aug 2026: six test weeks leave it two months to learn from.
   # Twelve, like UK_IRE, once it has the history (~mid-2027).
   RegionSetup("USA", "usa/", 42),
+  # French gallops (no trotting: runner_features.region). Full race files start
+  # Aug 2026 like the USA's, so six weeks too until the backfill's history is in.
+  RegionSetup("FR", "fr/", 42),
 ]
 
 

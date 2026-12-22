@@ -11,12 +11,13 @@ const REGIONS = [
   { key: "all", label: "All" },
   { key: "UK_IRE", label: "UK & Ireland" },
   { key: "USA", label: "USA" },
+  { key: "FR", label: "France" },
 ];
 
 export default function Scorecard() {
   const [region, setRegion] = useState("all");
   const query = useScorecardTotals("after_race");
-  usePageMeta("How Data Jockey's win odds have done against the starting price on UK, Irish and US races the model wasn't trained on.");
+  usePageMeta("How Data Jockey's win odds have done against the starting price on UK, Irish, US and French races the model wasn't trained on.");
   const row = (query.data ?? []).find((total) => total.race_group === "all" && total.region === region);
 
   return (
@@ -24,8 +25,8 @@ export default function Scorecard() {
       <h1>Track record</h1>
       <p className="muted">
         How our win odds have done on races they weren't trained on, judged against the starting price. Lower
-        log-loss is better; the market is the bar to beat. UK and Irish races and US races each have their own
-        model, graded on its own.
+        log-loss is better; the market is the bar to beat. UK and Irish races, US races and French races each
+        have their own model, graded on its own.
       </p>
       <div className="controls">
         <Choice options={REGIONS} value={region} onChange={setRegion} />

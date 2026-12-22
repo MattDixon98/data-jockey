@@ -353,6 +353,25 @@ def test_race_code(spark, race_type, expected):
 
 
 @pytest.mark.parametrize(
+  "country_code, race_type, expected",
+  [
+    ("ENG", "HURDLE", "UK_IRE"),
+    ("Eire", "FLAT", "UK_IRE"),
+    ("USA", "FLAT", "USA"),
+    ("FR", "FLAT", "FR"),
+    ("FR", "CHASE", "FR"),
+    ("FR", "TROT", None),
+    ("ENG", None, "UK_IRE"),
+    ("HK", "FLAT", None),
+    (None, "FLAT", None),
+  ],
+)
+def test_model_region(spark, country_code, race_type, expected):
+  df = spark.createDataFrame([(country_code, race_type)], "country_code string, race_type string")
+  assert df.select(c.model_region(col("country_code"), col("race_type"))).first()[0] == expected
+
+
+@pytest.mark.parametrize(
   "raw, expected",
   [
     ("WEIGHEDIN", "complete"),

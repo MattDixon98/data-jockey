@@ -2,6 +2,7 @@
 faked (the queries answered with synthetic races)."""
 
 import json
+import re
 from datetime import date
 
 import pandas as pd
@@ -39,7 +40,7 @@ def fake(monkeypatch, small_inputs):
       if "blend" in failing:
         raise RuntimeError("COLUMN_NOT_FOUND: region")
       return pd.DataFrame(columns=BLEND_COLUMNS)
-    region = "USA" if "IN ('USA')" in sql else "UK_IRE"
+    region = re.search(r"region IN \('(\w+)'\)", sql).group(1)
     if region in failing:
       raise RuntimeError(f"{region} query failed")
     rows = make_rows(small_inputs, TRUE_WEIGHTS, input_aliases(small_inputs), seed=2)
@@ -61,12 +62,14 @@ def _run():
 
 def test_each_region_is_published_in_its_own_folder(fake):
   results = _run()
-  assert set(results) == {"UK_IRE", "USA"}
+  assert set(results) == {"UK_IRE", "USA", "FR"}
   uk = fake.documents["model/current.json"]
   usa = fake.documents["model/usa/current.json"]
-  assert uk["region"] == "UK_IRE" and usa["region"] == "USA"
-  assert uk["version"] == usa["version"]
+  fr = fake.documents["model/fr/current.json"]
+  assert (uk["region"], usa["region"], fr["region"]) == ("UK_IRE", "USA", "FR")
+  assert uk["version"] == usa["version"] == fr["version"]
   assert f"model/usa/promoted/{usa['version']}.json" in fake.documents
+  assert f"model/fr/promoted/{fr['version']}.json" in fake.documents
   # The test window is each region's own.
   assert pd.Timestamp(usa["test"]["to"]) - pd.Timestamp(usa["test"]["from"]) == pd.Timedelta(days=41)
   assert pd.Timestamp(uk["test"]["to"]) - pd.Timestamp(uk["test"]["from"]) == pd.Timedelta(days=83)
@@ -82,6 +85,7 @@ def test_a_failing_region_does_not_stop_the_others(fake):
     _run()
   assert "model/current.json" in fake.documents
   assert "model/usa/current.json" not in fake.documents
+  assert "model/fr/current.json" in fake.documents
 
 
 def test_a_current_model_from_another_region_is_refused(fake, small_inputs):

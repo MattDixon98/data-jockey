@@ -26,6 +26,7 @@ REQUIRED_INPUT_KEYS = ["name", "sql", "mean", "std", "weight"]
 MODEL_FOLDERS = {
   "UK_IRE": "",
   "USA": "usa/",
+  "FR": "fr/",
 }
 DEFAULT_REGION = "UK_IRE"
 # The blend (below) is fitted on UK/IRE races only, and only applies to them.

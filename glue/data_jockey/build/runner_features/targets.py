@@ -74,7 +74,7 @@ def targets(all_race_files: DataFrame, races: DataFrame) -> DataFrame:
     col("going_shortcode").alias("card_going_shortcode"),
   )
   df = df.join(race_info, "race_id")
-  df = df.withColumn("region", conv.model_region(col("country_code")))
+  df = df.withColumn("region", conv.model_region(col("country_code"), col("race_type")))
   df = df.where(col("region").isNotNull())
   df = df.withColumn("race_code", conv.race_code(col("race_type")))
   going_shortcode = coalesce(conv.empty_to_null(col("snapshot_going_shortcode")), col("card_going_shortcode"))

@@ -96,7 +96,7 @@ class Query:
   def course(self, course_id: int) -> Course | None:
     return models.Course.objects.filter(course_id=course_id).first()
 
-  @strawberry_django.field(description="Every UK, Irish and US course, by name.")
+  @strawberry_django.field(description="Every UK, Irish, US and French course, by name.")
   def courses(self) -> list[Course]:
     return queries.courses()
 
