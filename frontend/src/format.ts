@@ -45,9 +45,13 @@ const COUNTRY_LABELS: Record<string, string> = {
   SWI: "CH", AUT: "AT", CZE: "CZ", POL: "PL", HUN: "HU", MOR: "MA",
 };
 
-/** "Huntingdon - UK"; just the name when the country is unknown. */
+/** Off while only UK/IRE is shown (USA and FR switched off 24 Dec 2026): set true to bring the tag back. */
+const SHOW_COUNTRY = false;
+
+/** "Huntingdon" (or "Huntingdon - UK" with SHOW_COUNTRY); just the name when the country is unknown. */
 export function courseLabel(course: CourseRef | null | undefined): string {
   if (!course) return "";
+  if (!SHOW_COUNTRY) return course.name;
   const country = course.country_code ? COUNTRY_LABELS[course.country_code] ?? course.country_code : null;
   return country ? `${course.name} - ${country}` : course.name;
 }
