@@ -52,10 +52,11 @@ REGIONS = [
   RegionSetup("UK_IRE", "", pipeline.TEST_DAYS),
   # US data starts Aug 2026: six test weeks leave it two months to learn from.
   # Twelve, like UK_IRE, once it has the history (~mid-2027).
-  RegionSetup("USA", "usa/", 42),
+  # Switched off 24 Dec 2026, back to UK/IRE only (glue conversions.MODEL_REGIONS too).
+  # RegionSetup("USA", "usa/", 42),
   # French gallops (no trotting: runner_features.region). Full race files start
   # Aug 2026 like the USA's, so six weeks too until the backfill's history is in.
-  RegionSetup("FR", "fr/", 42),
+  # RegionSetup("FR", "fr/", 42),
 ]
 
 
