@@ -110,7 +110,7 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
    `glue_catalog`, database `data_jockey`, warehouse bucket `data-jockey-clean-<account>`.
    EventBridge Scheduler starts it daily at 07:00 Europe/London (`data-jockey-rebuild-clean-tables-daily`), as a Flex run (cheaper, may start late; one retry).
 4. **Serving snapshot** ([glue/data_jockey/serving.py](glue/data_jockey/serving.py)): the job's last step reads the
-   committed tables back, keeps the modelled regions' rows (UK/IRE + USA, `site_tables()`; no runner_features) and writes one SQLite file
+   committed tables back, keeps the modelled regions' rows (UK/IRE only, `site_tables()`; no runner_features) and writes one SQLite file
    (`write_sqlite()`: PK = `TABLE_KEYS`, dates as ISO text, booleans 0/1, arrays JSON, `snapshot_info.built_at`,
    `PRAGMA user_version` = `FORMAT_VERSION`) to `s3://data-jockey-clean-<account>/serving/data_jockey.sqlite3`.
    `run_local.py` writes the same file locally.
@@ -179,6 +179,11 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
   The module docstring lists the conventions (BIGINT source ids, keep raw column next to the
   converted one e.g. `odds` + `odds_decimal`, month partitioning on fact tables, `country_code`
   for the UK/IE filter, only `result_status='complete'` has trustworthy positions).
+
+**USA and FR are switched off (24 Dec 2026): UK/IRE only.** The multi-region code below stays; a region is
+turned back on by uncommenting it in `conversions.MODEL_REGIONS`, `models.MODEL_FOLDERS`, model `run.REGIONS` and
+the frontend's Scorecard `REGIONS` (plus the site's wording). The tests run with every region on (`conftest.all_regions_on`,
+model `test_run.MULTI_REGIONS`), and `test_only_uk_ire_is_live` pins the live setting.
 
 `model_odds` is priced from the promoted model JSONs (`data_jockey/models.py`, `build/model_odds.py`): one model
 per region (`runner_features.region`: UK_IRE, USA; a JSON's `region`, none = UK_IRE), each region's runners by
