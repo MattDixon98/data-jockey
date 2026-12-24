@@ -5,7 +5,8 @@ import pytest
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col
 
-from data_jockey import build, raw_schemas
+from data_jockey import build, models, raw_schemas
+from data_jockey.conversions import MODEL_REGIONS
 from data_jockey.tables import TABLES, local_ddl
 
 # Real crawler output in the raw bucket's layout: {past,today,future}/{racecards,races}/date=*/
@@ -37,6 +38,29 @@ MODEL = json.loads((FIXTURES / "model" / "2026-11-13.json").read_text())
 # day), with one weight changed so the two regions' prices differ.
 US_MODEL = json.loads(json.dumps({**MODEL, "region": "USA"}))
 US_MODEL["inputs"][0]["weight"] *= 2
+
+
+# The live settings: USA and FR switched off (24 Dec 2026), UK/IRE only.
+LIVE_MODEL_REGIONS = dict(MODEL_REGIONS)
+LIVE_MODEL_FOLDERS = dict(models.MODEL_FOLDERS)
+# Every region the code supports. The tests run with all of them on, so the
+# per-region machinery (and the US and French fixtures) stay covered, and
+# turning a region back on needs no test changes.
+ALL_MODEL_REGIONS = {"UK_IRE": LIVE_MODEL_REGIONS["UK_IRE"], "USA": ["USA"], "FR": ["FR"]}
+ALL_MODEL_FOLDERS = {"UK_IRE": "", "USA": "usa/", "FR": "fr/"}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def all_regions_on():
+  """Turns every region on for the session, in place (other modules hold the
+  same dicts), and puts the live settings back after."""
+  for live, every in [(MODEL_REGIONS, ALL_MODEL_REGIONS), (models.MODEL_FOLDERS, ALL_MODEL_FOLDERS)]:
+    live.clear()
+    live.update(every)
+  yield
+  for live, saved in [(MODEL_REGIONS, LIVE_MODEL_REGIONS), (models.MODEL_FOLDERS, LIVE_MODEL_FOLDERS)]:
+    live.clear()
+    live.update(saved)
 
 
 @pytest.fixture(scope="session")

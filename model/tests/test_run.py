@@ -14,6 +14,14 @@ from data_jockey_model.data import input_aliases
 
 BLEND_COLUMNS = ["market", "race_id", "ride_id", "race_date", "model_prob", "market_prob", "won"]
 
+# USA and FR are switched off in run.REGIONS; the per-region machinery is still
+# tested with all three, so turning one back on needs no test changes.
+MULTI_REGIONS = [
+  running.RegionSetup("UK_IRE", "", running.pipeline.TEST_DAYS),
+  running.RegionSetup("USA", "usa/", 42),
+  running.RegionSetup("FR", "fr/", 42),
+]
+
 
 class FakeS3:
   def __init__(self, documents=None):
@@ -47,6 +55,7 @@ def fake(monkeypatch, small_inputs):
     rows["region"] = region
     return rows
 
+  monkeypatch.setattr(running, "REGIONS", MULTI_REGIONS)
   monkeypatch.setattr(running, "INPUTS", small_inputs)
   monkeypatch.setattr(running, "query", query)
   monkeypatch.setattr(running, "read_json", s3.read_json)
@@ -58,6 +67,10 @@ def fake(monkeypatch, small_inputs):
 
 def _run():
   return running.run(None, None, "bucket", "data_jockey", "s3://bucket/tmp/")
+
+
+def test_only_uk_ire_is_trained():
+  assert [setup.region for setup in running.REGIONS] == ["UK_IRE"]
 
 
 def test_each_region_is_published_in_its_own_folder(fake):
