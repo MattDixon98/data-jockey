@@ -5,7 +5,7 @@ export interface Ref {
 }
 
 export interface CourseRef extends Ref {
-  /** ENG, Scot, Wale, Nort, Eire, USA or FR. */
+  /** ENG, Scot, Wale, Nort or Eire. */
   country_code: string | null;
 }
 
@@ -102,7 +102,7 @@ export interface ScorecardRow {
   period_type: string;
   period: string;
   race_group: string;
-  /** all, UK_IRE, USA or FR: each region graded by its own models. */
+  /** all or UK_IRE (the only modelled region; all = UK_IRE). */
   region: string;
   first_race: string;
   last_race: string;

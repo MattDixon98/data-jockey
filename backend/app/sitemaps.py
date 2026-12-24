@@ -38,7 +38,7 @@ class PageSitemap(Sitemap):
 
 
 class RaceSitemap(Sitemap):
-  """Every race in the snapshot (UK, Irish, US and French), newest first: its card, then its result."""
+  """Every race in the snapshot (UK and Irish), newest first: its card, then its result."""
   # 50,000 URLs a file is the sitemap limit; past it Django pages them (?p=2), and
   # the index lists each page.
   limit = 50000
