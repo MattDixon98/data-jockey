@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from conftest import FIXTURES
+from conftest import FIXTURES, LIVE_MODEL_FOLDERS, LIVE_MODEL_REGIONS
 from data_jockey.conversions import MODEL_REGIONS
 from data_jockey.models import (
   MODEL_FOLDERS,
@@ -90,6 +90,10 @@ def test_a_model_without_a_region_is_uk_ire():
 
 def test_every_modelled_region_has_a_model_folder():
   assert set(MODEL_FOLDERS) == set(MODEL_REGIONS)
+
+
+def test_only_uk_ire_is_live():
+  assert set(LIVE_MODEL_REGIONS) == set(LIVE_MODEL_FOLDERS) == {"UK_IRE"}
 
 
 def test_date_ranges_hand_over_when_training_ends():

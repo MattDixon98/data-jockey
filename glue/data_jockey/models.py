@@ -25,8 +25,8 @@ REQUIRED_INPUT_KEYS = ["name", "sql", "mean", "std", "weight"]
 # Each modelled region's folder under the model location (conversions.MODEL_REGIONS).
 MODEL_FOLDERS = {
   "UK_IRE": "",
-  "USA": "usa/",
-  "FR": "fr/",
+  # "USA": "usa/",  # switched off 24 Dec 2026, like conversions.MODEL_REGIONS
+  # "FR": "fr/",
 }
 DEFAULT_REGION = "UK_IRE"
 # The blend (below) is fitted on UK/IRE races only, and only applies to them.
