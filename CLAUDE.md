@@ -54,6 +54,7 @@ pytest                                  # synthetic-race tests (pytest.ini sets 
 python scripts/train_local.py [out dir] # dry run on real data from Athena; writes JSON + report locally, publishes nothing
 python scripts/train_local.py --add "name=SQL" --drop name   # try an input change: baseline vs variant on the same weeks, ± SE
 python scripts/train_local.py --trial-region USA [--interact name]   # a region's own model vs pooled with UK/IRE, per region
+python scripts/train_local.py --trial-catboost [--test-end YYYY-MM-DD] [--extended-only] [--depth N] [--learning-rate X]   # CatBoost vs linear, + today/t-1 rows
 python scripts/train_local.py --backfill USA --from 2026-11-07 [--publish]   # a region's earlier weekly models (own promoted/), for an out-of-sample history
 ./scripts/deploy.sh                     # sam deploy + build/upload the data_jockey_model wheel (needs the glue stack)
 aws glue start-job-run --job-name data-jockey-train-model --profile data-jockey --region eu-west-2
@@ -231,7 +232,7 @@ per region (`run.REGIONS`; a separate US model beat one pooled with UK/IRE, `tra
 in its own folder (UK_IRE `model/`, USA `model/usa/`): writes `versions/<date>.json|.md` and copies to `current.json` unless the current model's
 kind and inputs, refitted on the same split (not its stored weights, which may have seen the test weeks), score better on
 the test weeks (12 for UK_IRE, 6 for the USA until it has the history) (`contest.train`; same kind and inputs = promote;
-`train_local.py --add/--drop` compares linear inputs, `--trial-catboost` CatBoost feature sets against linear).
+`train_local.py --add/--drop` compares linear inputs, `--trial-catboost` CatBoost feature sets against linear, also scored from the today/t-1 files; `--test-end` for an earlier window).
 catboost is pinned to the same version in both jobs (`--additional-python-modules` in both templates, both requirements-dev). Keep it **Python 3.9-compatible** (`from __future__ import annotations`).
 Features update daily in the rebuild; training only refreshes the weights.
 
