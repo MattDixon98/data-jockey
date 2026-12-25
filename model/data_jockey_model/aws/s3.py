@@ -30,6 +30,10 @@ def write_text(s3, bucket: str, key: str, text: str, content_type: str) -> None:
   )
 
 
+def write_bytes(s3, bucket: str, key: str, body: bytes, content_type: str = "application/octet-stream") -> None:
+  s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type)
+
+
 def delete(s3, bucket: str, key: str) -> None:
   """Remove s3://bucket/key (nothing happens if it isn't there)."""
   s3.delete_object(Bucket=bucket, Key=key)

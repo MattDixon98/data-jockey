@@ -2,7 +2,8 @@
 locally for a dry run).
 
 Each region (REGIONS, runner_features.region) has its own model, trained,
-tested and promoted on its own races. S3 layout under the clean bucket
+tested and promoted on its own races: linear and CatBoost compete
+(contest.py) and the better one is published. S3 layout under the clean bucket
 (`model_prefix`, default model/), per region folder (UK_IRE at the top, where
 it has always been; USA in usa/, FR in fr/):
   current.json                  the latest promoted weights
@@ -10,6 +11,8 @@ it has always been; USA in usa/, FR in fr/):
                                 each race with the newest one trained before it
   versions/<YYYY-MM-DD>.json    every candidate, promoted or not
   versions/<YYYY-MM-DD>.md      its report (UK_IRE's with the blend's section)
+  models/<YYYY-MM-DD>.cbm       a CatBoost candidate's trees (its JSON's model_file),
+                                written with its JSON, promoted or not
 and, UK_IRE only, at the top:
   blend.json                    the blend (blend.py), only while one is adopted: the
                                 rebuild flags on the blended probability when it's there
@@ -28,9 +31,10 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from data_jockey_model import blend as blending
-from data_jockey_model import pipeline
+from data_jockey_model import contest, pipeline
 from data_jockey_model.aws.athena import query
-from data_jockey_model.aws.s3 import delete, read_json, write_text
+from data_jockey_model.aws.s3 import delete, read_json, write_bytes, write_text
+from data_jockey_model.boosted import EXTENDED, Settings
 from data_jockey_model.data import category_aliases, input_aliases, training_query
 from data_jockey_model.inputs import INPUTS, with_region_interactions
 
@@ -60,11 +64,27 @@ REGIONS = [
 ]
 
 
-def model_inputs(model: dict | None) -> dict[str, str]:
-  """A model's inputs (name -> SQL); none for no model."""
-  if model is None:
-    return {}
-  return {item["name"]: item["sql"] for item in model["inputs"]}
+# CatBoost's settings in the contest (boosted.Settings: depth 6, learning rate
+# 0.05, early stopping on the validation weeks).
+CATBOOST_SETTINGS = Settings()
+
+
+def contest_columns(*models: dict | None) -> tuple[dict[str, str], dict[str, str]]:
+  """Column aliases for the training query: INPUTS, the CatBoost features
+  and every given model's own (numeric SQL -> x0..., category SQL -> c0...)."""
+  numeric = [INPUTS, EXTENDED.numeric]
+  categories = dict(EXTENDED.categories)
+  for model in models:
+    model_numeric, model_categories = contest.numeric_and_categories(model)
+    numeric.append(model_numeric)
+    categories.update(model_categories)
+  return input_aliases(*numeric), category_aliases(categories)
+
+
+def train_contest(rows: pd.DataFrame, aliases, categories, current, version, created_at, region, test_days) -> contest.ContestResult:
+  return contest.train(
+    rows, INPUTS, EXTENDED, aliases, categories, current, version, created_at, region, test_days, CATBOOST_SETTINGS,
+  )
 
 
 def train_region(
@@ -77,25 +97,33 @@ def train_region(
   setup: RegionSetup,
   version: str,
   created_at: str,
-) -> pipeline.TrainingResult:
-  """A candidate for one region, compared with that region's current model
-  (refitted on the same split; none on the region's first run)."""
+) -> contest.ContestResult:
+  """The contest for one region: linear vs CatBoost, the winner against that
+  region's current model (refitted on the same split; none on the region's
+  first run)."""
   folder = f"{model_prefix}{setup.folder}"
   current = read_json(s3, bucket, f"{folder}{CURRENT}")
   # Models from before regions have none: they're UK_IRE.
   if current is not None and current.get("region", "UK_IRE") != setup.region:
     raise ValueError(f"{folder}{CURRENT} is a {current['region']} model, expected {setup.region}")
-  # The current model's inputs too, so both are scored on the same races.
-  aliases = input_aliases(INPUTS, model_inputs(current))
+  # The current model's inputs too, so all are scored on the same races.
+  aliases, categories = contest_columns(current)
 
-  sql = training_query(database, aliases, regions=(setup.region,))
+  sql = training_query(database, aliases, regions=(setup.region,), categories=categories)
   rows = query(athena, s3, sql, athena_output)
   print(f"{setup.region} training rows: {len(rows):,}")
-  return pipeline.train(rows, INPUTS, aliases, current, version, created_at, setup.region, setup.test_days)
+  return train_contest(rows, aliases, categories, current, version, created_at, setup.region, setup.test_days)
 
 
-def publish_model(s3, bucket: str, folder: str, version: str, result: pipeline.TrainingResult, report: str) -> None:
+def write_model_file(s3, bucket: str, folder: str, result: contest.ContestResult) -> None:
+  """A CatBoost model's trees, before any JSON that points at them."""
+  if result.model_file is not None:
+    write_bytes(s3, bucket, f"{folder}{result.model['model_file']}", result.model_file)
+
+
+def publish_model(s3, bucket: str, folder: str, version: str, result: contest.ContestResult, report: str) -> None:
   model_json = json.dumps(result.model, indent=2) + "\n"
+  write_model_file(s3, bucket, folder, result)
   write_text(s3, bucket, f"{folder}versions/{version}.json", model_json, "application/json")
   write_text(s3, bucket, f"{folder}versions/{version}.md", report, "text/markdown")
   if result.promote:
@@ -104,9 +132,13 @@ def publish_model(s3, bucket: str, folder: str, version: str, result: pipeline.T
   print(f"Published {version} to s3://{bucket}/{folder}versions/ (promoted: {result.promote})")
 
 
-def save_locally(out: Path, version: str, result: pipeline.TrainingResult, report: str) -> None:
+def save_locally(out: Path, version: str, result: contest.ContestResult, report: str) -> None:
   out.mkdir(parents=True, exist_ok=True)
   (out / f"{version}.json").write_text(json.dumps(result.model, indent=2) + "\n")
+  if result.model_file is not None:
+    model_path = out / result.model["model_file"]
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    model_path.write_bytes(result.model_file)
   (out / f"{version}.md").write_text(report)
   print(f"Dry run: wrote {out / version}.json/.md (nothing published)")
 
@@ -157,7 +189,7 @@ def backfill_region(
   local_dir: str,
   publish: bool = False,
   model_prefix: str = "model/",
-) -> dict[str, pipeline.TrainingResult]:
+) -> dict[str, contest.ContestResult]:
   """Earlier models for a region that has only just got its first one, so its
   past races are priced out of sample (models.py: each race by the newest
   model trained only on races before it) and its track record starts with
@@ -180,8 +212,9 @@ def backfill_region(
   if late:
     raise ValueError(f"cutoffs {[f'{d}' for d in late]} are not before the current model's training ended ({current_to})")
 
-  aliases = input_aliases(INPUTS)
-  rows = query(athena, s3, training_query(database, aliases, regions=(region,)), athena_output)
+  aliases, categories = contest_columns()
+  sql = training_query(database, aliases, regions=(region,), categories=categories)
+  rows = query(athena, s3, sql, athena_output)
   print(f"{region} rows: {len(rows):,}")
   created_at = datetime.now(ZoneInfo("Europe/London")).isoformat(timespec="seconds")
 
@@ -189,11 +222,12 @@ def backfill_region(
   for cutoff in sorted(cutoffs):
     version = f"{cutoff + timedelta(days=1):%Y-%m-%d}"
     known = rows[pd.to_datetime(rows["race_date"]) <= pd.Timestamp(cutoff)]
-    result = pipeline.train(known, INPUTS, aliases, None, version, created_at, region, setup.test_days)
+    result = train_contest(known, aliases, categories, None, version, created_at, region, setup.test_days)
     report = result.report.replace(f"# Model {version}", f"# Model {version} (backfilled, races to {cutoff})", 1)
     save_locally(Path(local_dir) / region.lower(), version, result, report)
     if publish:
       model_json = json.dumps(result.model, indent=2) + "\n"
+      write_model_file(s3, bucket, folder, result)
       write_text(s3, bucket, f"{folder}versions/{version}.json", model_json, "application/json")
       write_text(s3, bucket, f"{folder}versions/{version}.md", report, "text/markdown")
       write_text(s3, bucket, f"{folder}promoted/{version}.json", model_json, "application/json")
@@ -211,7 +245,7 @@ def run(
   athena_output: str,
   model_prefix: str = "model/",
   local_dir: str | None = None,
-) -> dict[str, pipeline.TrainingResult]:
+) -> dict[str, contest.ContestResult]:
   """Train a candidate per region and compare each with its current model.
 
   Publishes to S3 (and promotes a winner to its region's current.json) unless
