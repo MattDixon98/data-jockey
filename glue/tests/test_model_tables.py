@@ -410,3 +410,109 @@ def test_scorecard_keys_are_unique_and_not_null(out_of_sample, name, make):
   any_key_null = " OR ".join(f"{key} IS NULL" for key in keys)
   assert df.where(any_key_null).count() == 0
   assert df.select(*keys).distinct().count() == df.count()
+
+
+# --- CatBoost models ----------------------------------------------------------
+
+CATBOOST_FEATURES = [
+  {"name": "rating_diff", "sql": "rating_diff", "kind": "number"},
+  {"name": "log_days", "sql": "ln(CAST(days_since_run AS DOUBLE) + 1)", "kind": "number"},
+  # NULL when unknown: stays missing, as in training.
+  {"name": "prize_level", "sql": "prize_level", "kind": "number"},
+  {"name": "jockey", "sql": "jockey_id", "kind": "category"},
+  {"name": "going_group", "sql": "going_group", "kind": "category"},
+]
+
+
+def _feature_frame(rows):
+  """The features as the training job sees them (Athena's text for ids, 'none'
+  for NULL), computed in pandas: an independent check of the Spark side."""
+  import numpy as np
+  import pandas as pd
+
+  def text(values):
+    return values.astype(object).where(values.notna(), "none").map(lambda v: v if v == "none" else str(int(v)) if isinstance(v, float) else str(v))
+
+  return pd.DataFrame({
+    "rating_diff": rows["rating_diff"].astype(float),
+    "log_days": np.log(rows["days_since_run"].astype(float) + 1),
+    "prize_level": rows["prize_level"].astype(float),
+    "jockey": text(rows["jockey_id"]),
+    "going_group": text(rows["going_group"]),
+  })
+
+
+@pytest.fixture(scope="module")
+def catboost_model(snapshot_tables):
+  """A small CatBoost model trained on the fixture's past rows, trained to
+  2026-11-12 like MODEL, with its .cbm bytes as the job reads them."""
+  catboost = pytest.importorskip("catboost")
+  import tempfile
+  from pathlib import Path
+
+  past = snapshot_tables["runner_features"].where(col("snapshot") == "past").orderBy("race_id", "ride_id").toPandas()
+  pool = catboost.Pool(
+    _feature_frame(past),
+    label=(past["finish_position"] == 1).astype(float).to_numpy(),
+    group_id=past["race_id"].to_numpy(),
+    cat_features=["jockey", "going_group"],
+  )
+  fitted = catboost.CatBoost({
+    "loss_function": "QuerySoftMax", "iterations": 20, "depth": 2, "random_seed": 0,
+    "verbose": False, "allow_writing_files": False,
+  })
+  fitted.fit(pool)
+  with tempfile.TemporaryDirectory() as scratch:
+    path = Path(scratch) / "model.cbm"
+    fitted.save_model(str(path))
+    blob = path.read_bytes()
+  model = {
+    "version": "2026-11-13-cb",
+    "type": "catboost",
+    "region": "UK_IRE",
+    "trained_on": dict(MODEL["trained_on"]),
+    "features": CATBOOST_FEATURES,
+    "model_file": "models/2026-11-13-cb.cbm",
+    "model_bytes": blob,
+  }
+  return model, fitted
+
+
+def test_catboost_scores_are_catboost_s_own(snapshot_tables, catboost_model):
+  model, fitted = catboost_model
+  features = snapshot_tables["runner_features"].where(col("region") == "UK_IRE")
+  odds = model_odds(features, [model]).toPandas()
+  assert len(odds) == features.count()
+  assert set(odds["model_version"]) == {model["version"]}
+
+  rows = features.toPandas().merge(odds[["ride_id", "snapshot", "score", "model_prob", "in_sample"]], on=["ride_id", "snapshot"])
+  expected = fitted.predict(_feature_frame(rows), prediction_type="RawFormulaVal")
+  assert rows["score"].to_numpy() == pytest.approx(expected, abs=1e-9)
+  # The trees do separate runners, so the check above isn't trivially true.
+  assert rows["score"].nunique() > 1
+
+  totals = odds.groupby(["race_id", "snapshot"])["model_prob"].sum()
+  assert totals.to_numpy() == pytest.approx(1.0)
+  flags = {(str(d), s) for d, s in zip(rows["race_date"], rows["in_sample"])}
+  assert flags == {("2026-11-12", True), ("2026-11-14", False)}
+
+
+def test_linear_and_catboost_models_hand_over_by_date(snapshot_tables, catboost_model):
+  model, _ = catboost_model
+  older = {**MODEL, "version": "2026-11-10", "trained_on": {**MODEL["trained_on"], "to": "2026-11-09"}}
+  odds = model_odds(snapshot_tables["runner_features"].where(col("region") == "UK_IRE"), [older, model])
+  used = {
+    (str(r.race_date), r.model_version, r.in_sample)
+    for r in odds.select("race_date", "model_version", "in_sample").distinct().collect()
+  }
+  # 12 Nov: the linear model (trained to 9 Nov); 14 Nov: CatBoost (trained to 12 Nov).
+  assert used == {("2026-11-12", "2026-11-10", False), ("2026-11-14", model["version"], False)}
+
+
+def test_a_catboost_model_without_its_trees_is_refused(snapshot_tables, catboost_model):
+  from data_jockey.models import ModelError
+
+  model, _ = catboost_model
+  without = {key: value for key, value in model.items() if key != "model_bytes"}
+  with pytest.raises(ModelError, match="no model_bytes"):
+    model_odds(snapshot_tables["runner_features"], [without])

@@ -19,8 +19,18 @@ before the region's first model's training ended can only use that model;
 they are flagged in_sample and left out of the scorecard.
 """
 
-REQUIRED_KEYS = ["version", "trained_on", "inputs"]
+REQUIRED_KEYS = ["version", "trained_on"]
 REQUIRED_INPUT_KEYS = ["name", "sql", "mean", "std", "weight"]
+
+# Two kinds of model (a JSON's `type`; none = linear, as before CatBoost):
+# - linear: `inputs`, each a SQL expression with its mean, spread and weight;
+#   Spark scores them itself.
+# - catboost: `features` (name, SQL, kind number|category) and `model_file`,
+#   the trees in CatBoost's format, relative to the region's folder; the job
+#   reads it into `model_bytes` and CatBoost scores the runners
+#   (build/catboost_scoring.py).
+LINEAR, CATBOOST = "linear", "catboost"
+FEATURE_KINDS = ["number", "category"]
 
 # Each modelled region's folder under the model location (conversions.MODEL_REGIONS).
 MODEL_FOLDERS = {
@@ -41,6 +51,10 @@ def model_region(model: dict) -> str:
   return model.get("region", DEFAULT_REGION)
 
 
+def model_type(model: dict) -> str:
+  return model.get("type", LINEAR)
+
+
 def check_model(model: dict, source: str) -> dict:
   missing = [key for key in REQUIRED_KEYS if key not in model]
   if missing:
@@ -49,6 +63,12 @@ def check_model(model: dict, source: str) -> dict:
     raise ModelError(f"{source}: unknown region {model_region(model)!r} (expected one of {list(MODEL_FOLDERS)})")
   if "to" not in model["trained_on"]:
     raise ModelError(f"{source}: trained_on has no 'to' date")
+  if model_type(model) == CATBOOST:
+    return check_catboost(model, source)
+  if model_type(model) != LINEAR:
+    raise ModelError(f"{source}: unknown type {model_type(model)!r} (expected {LINEAR} or {CATBOOST})")
+  if "inputs" not in model:
+    raise ModelError(f"{source}: missing ['inputs']")
   if not model["inputs"]:
     raise ModelError(f"{source}: no inputs")
   for item in model["inputs"]:
@@ -57,6 +77,19 @@ def check_model(model: dict, source: str) -> dict:
       raise ModelError(f"{source}: input {item.get('name', '?')} is missing {missing}")
     if not item["std"] > 0:
       raise ModelError(f"{source}: input {item['name']} has std {item['std']}")
+  return model
+
+
+def check_catboost(model: dict, source: str) -> dict:
+  for key in ["features", "model_file"]:
+    if not model.get(key):
+      raise ModelError(f"{source}: a catboost model needs {key!r}")
+  for item in model["features"]:
+    missing = [key for key in ["name", "sql", "kind"] if key not in item]
+    if missing:
+      raise ModelError(f"{source}: feature {item.get('name', '?')} is missing {missing}")
+    if item["kind"] not in FEATURE_KINDS:
+      raise ModelError(f"{source}: feature {item['name']} has kind {item['kind']!r} (expected one of {FEATURE_KINDS})")
   return model
 
 

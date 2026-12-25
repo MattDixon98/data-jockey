@@ -1,3 +1,7 @@
 # Local development and tests. Glue 5.0 runs Spark 3.5.4 on Python 3.11.
 pyspark==3.5.4
 pytest
+# model_odds' CatBoost scoring (mapInPandas needs pandas + pyarrow); the job's version (template.yaml).
+catboost==1.2.10
+pandas<3  # Glue 5.0 has pandas 2; pyspark 3.5 predates 3
+pyarrow
