@@ -31,7 +31,7 @@ from data_jockey_model import blend as blending
 from data_jockey_model import pipeline
 from data_jockey_model.aws.athena import query
 from data_jockey_model.aws.s3 import delete, read_json, write_text
-from data_jockey_model.data import input_aliases, training_query
+from data_jockey_model.data import category_aliases, input_aliases, training_query
 from data_jockey_model.inputs import INPUTS, with_region_interactions
 
 CURRENT = "current.json"
@@ -314,6 +314,40 @@ def region_trial(
   out.mkdir(parents=True, exist_ok=True)
   now = datetime.now(ZoneInfo("Europe/London"))
   path = out / f"regions-{region.lower()}-{now:%Y-%m-%d-%H%M%S}.md"
+  path.write_text(report)
+  print(f"Wrote {path} (nothing published)")
+  return results
+
+
+def catboost_trial(
+  athena,
+  s3,
+  database: str,
+  athena_output: str,
+  settings,
+  test_days: int,
+  local_dir: str,
+) -> list:
+  """Local only: CatBoost (boosted.py) on each feature set against the linear
+  model (INPUTS), on the same UK/IRE split. Writes a report; publishes
+  nothing. `settings` is a boosted.Settings."""
+  from data_jockey_model import boosted
+
+  sets = boosted.feature_sets()
+  aliases = input_aliases(INPUTS, *(features.numeric for features in sets))
+  categories = category_aliases({name: sql for features in sets for name, sql in features.categories.items()})
+  rows = query(athena, s3, training_query(database, aliases, categories=categories), athena_output)
+  print(f"Training rows: {len(rows):,}")
+
+  split = pipeline.prepare(rows, test_days)
+  linear, races = pipeline.fit_and_test(split, INPUTS, aliases)
+  results = boosted.trial(split, linear, races, aliases, categories, settings, sets)
+  report = boosted.render_trial(split, linear, results, settings)
+  print(report)
+  out = Path(local_dir)
+  out.mkdir(parents=True, exist_ok=True)
+  now = datetime.now(ZoneInfo("Europe/London"))
+  path = out / f"catboost-{now:%Y-%m-%d-%H%M%S}.md"
   path.write_text(report)
   print(f"Wrote {path} (nothing published)")
   return results

@@ -7,7 +7,8 @@ input.
 
 Each distinct input SQL expression gets a short column alias (x0, x1...), so
 the same query can carry the inputs of two models (the candidate and the
-current one) even when they differ.
+current one) even when they differ. Categories (the CatBoost trial's ids and
+labels, boosted.py) come as text, aliased c0, c1..., NULL as 'none'.
 """
 
 from __future__ import annotations
@@ -28,15 +29,32 @@ def input_aliases(*input_sets: dict[str, str]) -> dict[str, str]:
   return aliases
 
 
-def training_query(database: str, aliases: dict[str, str], regions: tuple[str, ...] = ("UK_IRE",)) -> str:
+def category_aliases(categories: dict[str, str]) -> dict[str, str]:
+  """SQL expression -> column alias (c0, c1...) for categorical columns."""
+  aliases: dict[str, str] = {}
+  for sql in categories.values():
+    if sql not in aliases:
+      aliases[sql] = f"c{len(aliases)}"
+  return aliases
+
+
+def training_query(
+  database: str,
+  aliases: dict[str, str],
+  regions: tuple[str, ...] = ("UK_IRE",),
+  categories: dict[str, str] | None = None,
+) -> str:
   """Past-snapshot runners of complete races in the given regions
   (runner_features.region: UK_IRE; USA and FR switched off; each has its own model, run.REGIONS),
-  with every input, the region and SP.
+  with every input, the region and SP. `categories` (SQL -> alias, from
+  category_aliases) adds text columns, NULL as 'none'.
 
   The inputs are evaluated against runner_features alone (inside the CTE), so
   their column names can't clash with races or runners columns."""
   region_list = ", ".join(f"'{region}'" for region in regions)
-  input_columns = ",\n    ".join(f"CAST({sql} AS DOUBLE) AS {alias}" for sql, alias in aliases.items())
+  columns = [f"CAST({sql} AS DOUBLE) AS {alias}" for sql, alias in aliases.items()]
+  columns += [f"COALESCE(CAST({sql} AS VARCHAR), 'none') AS {alias}" for sql, alias in (categories or {}).items()]
+  input_columns = ",\n    ".join(columns)
   return f"""
 WITH features AS (
   SELECT
