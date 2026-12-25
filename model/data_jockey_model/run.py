@@ -35,7 +35,7 @@ from data_jockey_model import contest, pipeline
 from data_jockey_model.aws.athena import query
 from data_jockey_model.aws.s3 import delete, read_json, write_bytes, write_text
 from data_jockey_model.boosted import EXTENDED, Settings
-from data_jockey_model.data import category_aliases, input_aliases, training_query
+from data_jockey_model.data import category_aliases, input_aliases, snapshot_query, training_query
 from data_jockey_model.inputs import INPUTS, with_region_interactions
 
 CURRENT = "current.json"
@@ -361,22 +361,38 @@ def catboost_trial(
   settings,
   test_days: int,
   local_dir: str,
+  test_end: date | None = None,
+  snapshots: tuple[str, ...] = ("today", "t-1"),
+  extended_only: bool = False,
 ) -> list:
   """Local only: CatBoost (boosted.py) on each feature set against the linear
-  model (INPUTS), on the same UK/IRE split. Writes a report; publishes
+  model (INPUTS), on the same UK/IRE split (test weeks ending at `test_end`,
+  default the latest race). Then both scored again from each of `snapshots`,
+  the earlier files the site prices from. Writes a report; publishes
   nothing. `settings` is a boosted.Settings."""
   from data_jockey_model import boosted
 
-  sets = boosted.feature_sets()
+  sets = [boosted.EXTENDED] if extended_only else boosted.feature_sets()
   aliases = input_aliases(INPUTS, *(features.numeric for features in sets))
   categories = category_aliases({name: sql for features in sets for name, sql in features.categories.items()})
   rows = query(athena, s3, training_query(database, aliases, categories=categories), athena_output)
   print(f"Training rows: {len(rows):,}")
 
-  split = pipeline.prepare(rows, test_days)
+  split = pipeline.prepare(rows, test_days, test_end)
   linear, races = pipeline.fit_and_test(split, INPUTS, aliases)
   results = boosted.trial(split, linear, races, aliases, categories, settings, sets)
-  report = boosted.render_trial(split, linear, results, settings)
+
+  first_day, last_day = split.test["race_date"].min(), split.test["race_date"].max()
+  checks = []
+  for snapshot in snapshots:
+    sql = snapshot_query(database, aliases, categories, snapshot, first_day, last_day)
+    snapshot_rows = query(athena, s3, sql, athena_output)
+    print(f"{snapshot} rows: {len(snapshot_rows):,}")
+    if snapshot_rows.empty:
+      continue  # crawled live only (since Nov 2026): an earlier window has none
+    checks.append(boosted.snapshot_check(split, linear, results, snapshot_rows, snapshot, aliases, categories))
+
+  report = boosted.render_trial(split, linear, results, settings, checks)
   print(report)
   out = Path(local_dir)
   out.mkdir(parents=True, exist_ok=True)

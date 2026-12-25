@@ -25,7 +25,7 @@ mean, spread and weight, plus the penalty, date range and test scores.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
@@ -88,9 +88,12 @@ class Comparison:
   difference: dict  # evaluate.log_loss_difference(variant, baseline)
 
 
-def split_by_date(rows: pd.DataFrame, test_days: int = TEST_DAYS) -> Split:
+def split_by_date(rows: pd.DataFrame, test_days: int = TEST_DAYS, test_end: date | None = None) -> Split:
   """Drop the warm-up, then train / validate / test in date order. With a
-  region column each region has its own warm-up (its data starts later)."""
+  region column each region has its own warm-up (its data starts later).
+  `test_end` (a trial's earlier window) drops every race after it."""
+  if test_end is not None:
+    rows = rows[rows["race_date"] <= pd.Timestamp(test_end)]
   last_day = rows["race_date"].max()
   test_start = last_day - timedelta(days=test_days - 1)
   validate_start = test_start - timedelta(days=VALIDATE_DAYS)
@@ -177,8 +180,8 @@ def fit_and_test(split: Split, inputs: dict[str, str], aliases: dict[str, str]) 
   return Tested(inputs, l2, validation_scores, model, probs, scores), races
 
 
-def prepare(raw_rows: pd.DataFrame, test_days: int = TEST_DAYS) -> Split:
-  split = split_by_date(clean_races(raw_rows), test_days)
+def prepare(raw_rows: pd.DataFrame, test_days: int = TEST_DAYS, test_end: date | None = None) -> Split:
+  split = split_by_date(clean_races(raw_rows), test_days, test_end)
   if split.validate.empty or split.test.empty:
     raise ValueError("not enough recent races for the validate and test weeks")
   return split

@@ -172,6 +172,7 @@ class BoostedTested:
   probs: np.ndarray
   scores: dict
   importance: list[tuple[str, float]]  # (feature, share of PredictionValuesChange), largest first
+  model: object = None  # the fitted CatBoost model (snapshot_check scores it again)
 
 
 @dataclass
@@ -303,7 +304,7 @@ def fit_and_test(
   importance = model.get_feature_importance(type="PredictionValuesChange")
   total = float(np.sum(importance)) or 1.0
   ranked = sorted(zip(features.names, (float(v) / total for v in importance)), key=lambda item: item[1], reverse=True)
-  return BoostedTested(features, trees, validation_log_loss, probs, scores, ranked)
+  return BoostedTested(features, trees, validation_log_loss, probs, scores, ranked, model)
 
 
 def mix(linear_probs: np.ndarray, boosted_probs: np.ndarray, races: Races) -> np.ndarray:
@@ -338,10 +339,123 @@ def trial(
   return results
 
 
+@dataclass
+class SnapshotScores:
+  """One model on the snapshot check's races: from the finished race's rows
+  (as the trial scores it) and from the snapshot's."""
+
+  label: str
+  past: float  # log-loss per race
+  snapshot: float
+  probs: np.ndarray  # from the snapshot's rows
+
+
+@dataclass
+class SnapshotCheck:
+  """The trial's models scored on an earlier snapshot ('t-1', 'today') of
+  the test races: what the site prices from, before the draw or the
+  insight flags may be known."""
+
+  snapshot: str
+  races: int
+  test_races: int
+  scores: list[SnapshotScores]  # linear first
+  differences: list[tuple[str, dict]]  # each CatBoost model minus linear, on the snapshot's rows
+
+
+def snapshot_rows(split: Split, rows: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+  """The snapshot's rows of the test races where it has every runner that ran,
+  with the result and SP from the past rows; and those races' past rows, in
+  the same order. Runners that came out after the snapshot are dropped, so
+  both score the same field."""
+  test = split.test
+  outcome = test[["ride_id", "is_winner", "sp_decimal"]]
+  rows = rows.drop(columns=["is_winner", "sp_decimal", "finish_position"], errors="ignore")
+  rows = rows.merge(outcome, on="ride_id", how="inner")
+  rows["race_date"] = pd.to_datetime(rows["race_date"])
+  ran = test.groupby("race_id")["ride_id"].count()
+  seen = rows.groupby("race_id")["ride_id"].count()
+  complete = seen[seen == ran.reindex(seen.index)].index
+  rows = rows[rows["race_id"].isin(complete)].sort_values(["race_date", "race_id", "ride_id"]).reset_index(drop=True)
+  past = test[test["race_id"].isin(complete)].sort_values(["race_date", "race_id", "ride_id"]).reset_index(drop=True)
+  return rows, past
+
+
+def snapshot_check(
+  split: Split,
+  linear: Tested,
+  results: list[TrialResult],
+  rows: pd.DataFrame,
+  snapshot: str,
+  aliases: dict[str, str],
+  categories: dict[str, str],
+) -> SnapshotCheck:
+  """`rows`: data.snapshot_query's rows for the test weeks. The models are
+  the ones the trial fitted (nothing refitted), so only the inputs change."""
+  from data_jockey_model.pipeline import model_probabilities
+
+  rows, past = snapshot_rows(split, rows)
+  races = races_of(rows, aliases)
+
+  def linear_probs(frame: pd.DataFrame) -> np.ndarray:
+    return model_probabilities(linear.model, frame, aliases)[0]
+
+  def boosted_probs(boosted: BoostedTested, frame: pd.DataFrame) -> np.ndarray:
+    return predict_probabilities(boosted.model, frame, boosted.features, aliases, categories)
+
+  scores = [SnapshotScores(
+    "Linear",
+    evaluate.log_loss(linear_probs(past), races),
+    evaluate.log_loss(linear_probs(rows), races),
+    linear_probs(rows),
+  )]
+  for r in results:
+    probs = boosted_probs(r.boosted, rows)
+    scores.append(SnapshotScores(
+      f"CatBoost, {r.boosted.features.label}",
+      evaluate.log_loss(boosted_probs(r.boosted, past), races),
+      evaluate.log_loss(probs, races),
+      probs,
+    ))
+  differences = [
+    (item.label, evaluate.log_loss_difference(item.probs, scores[0].probs, races))
+    for item in scores[1:]
+  ]
+  return SnapshotCheck(snapshot, races.race_count, int(split.test["race_id"].nunique()), scores, differences)
+
+
+def render_snapshot_check(check: SnapshotCheck) -> str:
+  table = _table(
+    ["Model", "Finished race's rows", f"{check.snapshot} rows", "Change"],
+    [
+      [item.label, f"{item.past:.4f}", f"{item.snapshot:.4f}", f"{item.snapshot - item.past:+.4f}"]
+      for item in check.scores
+    ],
+  )
+  lines = [
+    f"- **{label}**: " + describe_difference(difference, "the linear model")
+    for label, difference in check.differences
+  ]
+  return (
+    f"## Scored from the {check.snapshot} snapshot\n\n"
+    f"The same fitted models on the {check.snapshot} rows of {check.races:,} of the {check.test_races:,} test races "
+    f"(those where the {check.snapshot} file has every runner that ran; runners that came out later dropped), "
+    "against the same races' finished rows. Log-loss per race, lower is better.\n\n"
+    + table
+    + f"\n\nMinus the linear model, on the {check.snapshot} rows:\n\n" + "\n".join(lines)
+  )
+
+
 # --- Report -------------------------------------------------------------------
 
 
-def render_trial(split: Split, linear: Tested, results: list[TrialResult], settings: Settings) -> str:
+def render_trial(
+  split: Split,
+  linear: Tested,
+  results: list[TrialResult],
+  settings: Settings,
+  checks: list[SnapshotCheck] | None = None,
+) -> str:
   summary = []
   for r in results:
     summary.append(f"- **CatBoost, {r.boosted.features.label}**: " + describe_difference(r.difference, "the linear model"))
@@ -372,6 +486,7 @@ def render_trial(split: Split, linear: Tested, results: list[TrialResult], setti
     "## Models\n\n" + models,
     "## Test weeks\n\nLower log-loss is better. SP has its margin removed with Shin's method.\n\n" + scores_table(columns),
   ]
+  sections += [render_snapshot_check(check) for check in checks or []]
   for r in results:
     calibration = _table(
       ["Predicted", "Runners", "Average predicted", "Actually won"],

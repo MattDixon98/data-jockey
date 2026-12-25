@@ -4,7 +4,7 @@ import pytest
 
 from conftest import FAST, TRUE_WEIGHTS, interaction_winners, make_rows, redraw_winners
 from data_jockey_model import pipeline
-from data_jockey_model.data import category_aliases, input_aliases, training_query
+from data_jockey_model.data import category_aliases, input_aliases, snapshot_query, training_query
 
 pytest.importorskip("catboost")
 
@@ -81,3 +81,51 @@ def test_categories_are_learnt(small_inputs):
   _, _, [result] = _trial(small_inputs, rows, aliases, categories, sets)
   assert result.boosted.importance[0][0] == "jockey"
   assert result.difference["mean"] < -3 * result.difference["se"]
+
+
+def test_test_end_moves_the_test_weeks_earlier(small_inputs):
+  aliases = input_aliases(small_inputs)
+  rows = make_rows(small_inputs, TRUE_WEIGHTS, aliases)
+  split = pipeline.prepare(rows, test_days=28, test_end=pd.Timestamp("2026-12-01").date())
+  assert split.test["race_date"].max() == pd.Timestamp("2026-12-01")
+  assert split.test["race_date"].min() == pd.Timestamp("2026-11-04")
+
+
+def test_snapshot_query_reads_one_snapshot_of_the_test_weeks():
+  sql = snapshot_query(
+    "db", {"rating_diff": "x0"}, category_aliases({"jockey": "jockey_id"}), "t-1",
+    pd.Timestamp("2026-10-01"), pd.Timestamp("2026-12-23"),
+  )
+  assert "snapshot = 't-1'" in sql
+  assert "BETWEEN DATE '2026-10-01' AND DATE '2026-12-23'" in sql
+  assert "COALESCE(CAST(jockey_id AS VARCHAR), 'none') AS c0" in sql
+
+
+def test_snapshot_check_scores_the_same_models_on_the_snapshot_rows(small_inputs):
+  aliases = input_aliases(small_inputs)
+  rows = make_rows(small_inputs, TRUE_WEIGHTS, aliases)
+  split, linear, results = _trial(small_inputs, rows, aliases, sets=[boosted.FeatureSet("inputs", small_inputs)])
+
+  # The snapshot: every test runner, plus a non-runner (dropped: no past row),
+  # one race missing a runner (left out), and one input a bit off.
+  snapshot = split.test.drop(columns=["finish_position", "is_winner", "sp_decimal"]).copy()
+  snapshot["race_date"] = snapshot["race_date"].dt.strftime("%Y-%m-%d")
+  missing_race = snapshot["race_id"].iloc[0]
+  snapshot = snapshot.iloc[1:]
+  extra = snapshot.iloc[[0]].assign(ride_id=-1)
+  snapshot = pd.concat([snapshot, extra], ignore_index=True)
+  column = aliases["col_a"]
+  noise = np.random.default_rng(9).normal(scale=0.5, size=len(snapshot))
+  snapshot[column] = snapshot[column] + noise
+
+  check = boosted.snapshot_check(split, linear, results, snapshot, "t-1", aliases, {})
+  assert check.test_races == split.test["race_id"].nunique()
+  assert check.races == check.test_races - 1
+  assert [item.label for item in check.scores] == ["Linear", "CatBoost, inputs"]
+  # Noisier inputs: both models do worse than on the finished race's rows.
+  assert all(item.snapshot > item.past for item in check.scores)
+  assert len(check.differences) == len(results)
+
+  report = boosted.render_trial(split, linear, results, FAST, [check])
+  assert "## Scored from the t-1 snapshot" in report
+  assert missing_race not in boosted.snapshot_rows(split, snapshot)[0]["race_id"].to_numpy()

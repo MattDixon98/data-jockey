@@ -29,9 +29,13 @@ Gradient-boosted trees (CatBoost, data_jockey_model/boosted.py) against the
 linear model, on the training job's split (twelve test weeks): CatBoost on the
 linear model's inputs, then on an extended set (race context, the features left
 out of the linear model, jockey/trainer ids as categories), each also mixed
-50/50 with the linear model. Needs catboost (requirements-dev.txt).
+50/50 with the linear model. Then the same fitted models scored from the
+race-morning (today) and t-1 files, which the site prices from. --test-end
+moves the test weeks earlier; --extended-only skips the linear-inputs set
+(half the time, for a sweep). Needs catboost (requirements-dev.txt).
 
   python scripts/train_local.py --trial-catboost [--depth 6] [--learning-rate 0.05] [--test-days 84]
+    [--test-end YYYY-MM-DD] [--extended-only]
 
 A region's earlier models, for a track record from before its first model:
 one per cutoff (every --every days from FROM, up to before the current model's
@@ -85,6 +89,8 @@ def main() -> None:
   parser.add_argument("--trial-catboost", action="store_true")
   parser.add_argument("--depth", type=int, default=6)
   parser.add_argument("--learning-rate", type=float, default=0.05)
+  parser.add_argument("--test-end", type=date.fromisoformat, metavar="YYYY-MM-DD")
+  parser.add_argument("--extended-only", action="store_true")
   args = parser.parse_args()
   if args.backfill and not args.first_cutoff:
     parser.error("--backfill needs --from")
@@ -119,6 +125,8 @@ def main() -> None:
       settings=Settings(depth=args.depth, learning_rate=args.learning_rate),
       test_days=args.test_days or TEST_DAYS,
       local_dir=args.out_dir,
+      test_end=args.test_end,
+      extended_only=args.extended_only,
     )
     return
 
