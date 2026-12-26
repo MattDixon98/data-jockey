@@ -104,7 +104,9 @@ def build_all(
     "prizes": prizes(races_raw),
     "horse_form": form,
     "odds_snapshots": keep(odds_snapshots(all_race_files)),
-    "odds_history": odds_history(races_raw),
+    # Kept: model_scorecard joins its opening shows back onto itself, and Spark
+    # failed to plan that while it reached back to the staged raw files.
+    "odds_history": keep(odds_history(races_raw)),
   }
   # Model features are built on top of the tables above.
   levels = keep(prize_levels(tables["races"], tables["prizes"]))

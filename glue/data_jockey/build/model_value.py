@@ -23,7 +23,7 @@ NULL and the flag uses model_prob.
 """
 
 from pyspark.sql import Column, DataFrame, Window
-from pyspark.sql.functions import coalesce, col, collect_list, count, exp, lit, log, when
+from pyspark.sql.functions import coalesce, col, collect_list, count, exp, lit, log, row_number, when
 from pyspark.sql.functions import max as spark_max
 from pyspark.sql.functions import sum as spark_sum
 
@@ -62,19 +62,27 @@ def with_market_prices(model_odds: DataFrame, odds_snapshots: DataFrame) -> Data
 
 def with_market_probabilities(df: DataFrame) -> DataFrame:
   """market_prob (Shin, adding up to 1 per race and snapshot) and book_percentage."""
+  field = Window.partitionBy("race_id", "snapshot")
+  # Windows, not a join back to a per-race groupBy: Spark 3.5 can fail to plan
+  # that self-join (INTERNAL_ERROR, conflicting attributes) once the plan
+  # reaches back to the staged raw files (model_scorecard's opening shows).
   df = df.withColumn("_implied", lit(1.0) / col("market_odds_decimal"))
+  df = df.withColumn("_implied_all", collect_list("_implied").over(field))
+  df = df.withColumn("_book", spark_sum("_implied").over(field))
 
-  races = df.groupBy("race_id", "snapshot").agg(
-    collect_list("_implied").alias("_implied_all"),
-    spark_sum("_implied").alias("_book"),
+  # z is solved once per race (on its first row; `when` skips the rest), then
+  # spread to every runner.
+  is_first = row_number().over(field.orderBy("ride_id")) == 1
+  first_z = (
+    when(is_first, conv.shin_z(col("_implied_all")))
+    .otherwise(lit(None))
   )
-  races = races.withColumn("_z", conv.shin_z(col("_implied_all"))).drop("_implied_all")
-  df = df.join(races, ["race_id", "snapshot"])
+  df = df.withColumn("_first_z", first_z)
+  df = df.withColumn("_z", spark_max("_first_z").over(field)).drop("_implied_all", "_first_z")
 
   # Shin's probabilities already add up to 1 to ~1e-13; rescale the rest away.
   shin = conv.shin_probability(col("_implied"), col("_book"), col("_z"))
   df = df.withColumn("_shin", shin)
-  field = Window.partitionBy("race_id", "snapshot")
   market_prob = col("_shin") / spark_sum("_shin").over(field)
   return df.withColumn("market_prob", market_prob).withColumn("book_percentage", col("_book") * 100)
 
