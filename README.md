@@ -24,8 +24,9 @@ based on past performance.
 4. **Model:** the Glue job builds point-in-time features for every runner (career record, form,
    ratings against the rated field, course/distance/ground record, jockey and
    trainer form, draw bias, race-morning flags). A conditional logit (NumPy, SciPy
-   L-BFGS, L2) is trained weekly in a Glue Python shell job and promoted only if it
-   beats the current inputs on held-out weeks (paired log-loss ± standard error).
+   L-BFGS, L2) and gradient-boosted trees (CatBoost, softmax per race) compete weekly
+   in a Glue Python shell job; the winner is promoted only if it beats the current
+   model on held-out weeks (paired log-loss ± standard error).
    Our odds are compared with the market's (margin removed with Shin's method) to
    flag undervalued horses, with a Benter-style blend of the two that switches on
    once it proves itself; an out-of-sample scorecard grades the flags.
@@ -59,7 +60,7 @@ based on past performance.
 | Crawlers       | TypeScript, Node.js 22                                                                                |
 | Infrastructure | AWS SAM, Lambda, EventBridge Scheduler, S3, IAM, Docker (Compose), ECR, GitHub Actions (CI)           |
 | Processing     | AWS Glue (PySpark), Apache Iceberg, Athena                                                            |
-| Modelling      | Python (NumPy, SciPy), AWS Glue Python shell                                                          |
+| Modelling      | Python (NumPy, SciPy, CatBoost), AWS Glue Python shell                                                |
 | Data serving   | SQLite snapshot generated daily from processed tables                                                 |
 | Backend & API  | Python, Django, Django REST Framework, django-filter, drf-spectacular (OpenAPI), GraphQL (Strawberry) |
 | Website        | React, TypeScript, Vite, EC2, Caddy (HTTPS), gunicorn                                                 |
@@ -70,7 +71,7 @@ based on past performance.
 - ✅ Daily crawling to S3, deployed on AWS, with UK and Irish history backfilled to August 2023 (US from August 2026)
 - ✅ Glue processing into Iceberg tables, rebuilt daily and queryable in Athena
 - ✅ Odds snapshots: every crawl of a race kept, so odds movement can be tracked
-- ✅ Win-odds model: 35 inputs (career record, form, ratings, prize-money class, connections), one model per region, trained weekly and promoted only when it beats the current inputs on held-out
+- ✅ Win-odds model: a conditional logit on 35 inputs against CatBoost on 87 (career record, form, ratings, prize-money class, connections), one model per region, trained weekly and promoted only when it beats the current model on held-out
   weeks, pricing every runner daily, with an out-of-sample scorecard and daily top-pick ROI against the market
   favourite
   - ✅ Undervalued rule: strong chances at 5/1 or shorter (27 Nov), which broke even over the first 449

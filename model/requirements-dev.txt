@@ -5,3 +5,5 @@ scipy
 pandas
 boto3
 pytest
+# The CatBoost candidate (contest.py, boosted.py); the job installs the same version (template.yaml).
+catboost==1.2.10

@@ -56,10 +56,10 @@ Resources:
       Description: Fits the win-odds weights from runner_features; promotes them if they beat the current model
       Role: !GetAtt TrainJobRole.Arn
       # Python shell: a single machine, no Spark. 1 DPU = 16 GB: three years of
-      # races peaked at 690 MB locally (1 Dec), too close to 0.0625's 1 GB. Runs
-      # take ~1-2 min, so it costs pennies.
+      # races peaked at 690 MB locally (1 Dec), too close to 0.0625's 1 GB. With
+      # CatBoost (three fits of ~900 trees) expect tens of minutes; still pennies.
       MaxCapacity: 1
-      Timeout: 30
+      Timeout: 120
       MaxRetries: 0
       Command:
         Name: pythonshell
@@ -69,6 +69,8 @@ Resources:
       DefaultArguments:
         # numpy, scipy, pandas preinstalled.
         library-set: analytics
+        # The CatBoost candidate (contest.py); the same version the rebuild scores with (glue/template.yaml).
+        --additional-python-modules: catboost==1.2.10
         # The data_jockey_model package; built and uploaded by scripts/deploy.sh.
         --extra-py-files: !Sub s3://data-jockey-clean-${AWS::AccountId}/code/data_jockey_model-0.1.0-py3-none-any.whl
         --bucket: !Sub data-jockey-clean-${AWS::AccountId}

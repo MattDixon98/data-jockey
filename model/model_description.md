@@ -125,6 +125,21 @@ score equally and cancels out of the softmax, so it can only enter through an in
 feature. For example, rating advantage × handicap: in a handicap the weights carried are set to cancel out
 the rating gap, so the gap should count for less.
 
+**The challenger: boosted trees (CatBoost).** Since 24 Dec 2026 a second kind of model competes with the
+linear one in every training run (section 4), and the better on the test weeks is published. It keeps steps 2
+and 3: each runner still gets a score and a race's scores still go through the softmax (CatBoost's
+`QuerySoftMax` loss, grouped by race, minimises the same log-loss). Only the score changes: instead of a
+weighted sum it is the sum of a few hundred small decision trees (depth 6), each correcting the ones before.
+That lets it learn what the linear model needs hand-made terms for (curves such as the squared weight gap, and
+interactions such as rating × handicap) and interactions no one wrote down. Race-level facts (field size, going,
+race type) now count, through their interactions with runner features. It also takes more features (87, against
+35): the ones tried and left out of the linear model, and the jockey and trainer themselves as categories, each
+learnt from that jockey's or trainer's earlier rows only. In the first trial (24 Dec, 12 test weeks, 2,976 races)
+it beat the linear model by 0.043 log-loss per race (± 0.006), about a quarter of the gap to SP, and the trees
+on the linear model's own 35 features beat it by 0.024. What it gives up: no single weight to read off (the
+report lists how much each feature moves the scores instead), and the daily rebuild needs CatBoost itself to
+price runners.
+
 ## 3. Learning the weights
 
 **Objective: log-loss.** The weights are fitted by maximum likelihood: they minimise the **log-loss**, the
@@ -180,13 +195,16 @@ rates are built from our own collected races, which start in August 2023 for UK/
 US ones. In a region's first weeks almost every jockey sits at the 10% prior, so those weeks would teach the
 model that jockeys don't matter; each region's are left out.
 
-**Refit and promotion.** Each run's model is compared with the one in use on the same test weeks, and the
-better is kept. The one in use isn't scored with its saved weights, which may have seen those weeks: its
+**Refit and promotion.** Each run fits both kinds of model (section 2): the linear one, its penalty tuned on
+the validation weeks, and CatBoost, its number of trees chosen on the same weeks (training stops when 200 more
+trees haven't improved the validation log-loss). The one with the lower test log-loss is the candidate. It is
+compared with the one in use on the same test weeks, and the better is kept. The one in use isn't scored with its saved weights, which may have seen those weeks: its
 inputs are refitted on the same train and validation weeks, so the two sets of inputs compete on equal terms.
 The report gives the difference race by race with its standard error, saying whether it's beyond noise; the
 same comparison tests a new feature locally before it goes in. The winner is then refitted on every race after
-the warm-up, and the run saves its weights and a short report (dates used, test log-loss against the market
-and random picks, calibration, every feature's weight).
+the warm-up, and the run saves its weights and a short report (both candidates' test log-loss, against the market and
+random picks, calibration, and every feature's weight, or for CatBoost each feature's share of the score; its
+trees are saved next to the report as a CatBoost model file).
 
 **One model per region.** UK/Irish and US races each have their own model, with the same features but their own
 weights, trained, tested and promoted separately. A trial (21 Dec 2026) compared that with one model for both

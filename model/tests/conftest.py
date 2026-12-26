@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from data_jockey_model.boosted import Settings
 from data_jockey_model.fit import Races
 
 
@@ -57,3 +58,26 @@ def small_inputs():
 
 
 TRUE_WEIGHTS = [0.8, -0.5, 0.0]
+
+# CatBoost small and quick enough for synthetic races.
+FAST = Settings(max_trees=400, learning_rate=0.1, early_stopping=50, depth=4)
+
+
+def redraw_winners(rows: pd.DataFrame, scores: np.ndarray, seed: int = 5) -> pd.DataFrame:
+  """New winners drawn from the per-race softmax of `scores`."""
+  rng = np.random.default_rng(seed)
+  rows = rows.copy()
+  rows["finish_position"] = 2.0
+  for _, index in rows.groupby("race_id").indices.items():
+    race = scores[index]
+    probs = np.exp(race - race.max())
+    probs /= probs.sum()
+    rows.loc[rows.index[index[rng.choice(len(index), p=probs)]], "finish_position"] = 1.0
+  return rows
+
+
+def interaction_winners(rows: pd.DataFrame, aliases: dict) -> pd.DataFrame:
+  """Winners where only the sign of col_a counts, and it flips col_b: a linear
+  score can't express that, trees can."""
+  a, b = rows[aliases["col_a"]].to_numpy(), rows[aliases["col_b"]].to_numpy()
+  return redraw_winners(rows, 1.5 * np.sign(a) * b)

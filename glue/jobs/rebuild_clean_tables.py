@@ -12,7 +12,9 @@ fails until it is.
 
 model_odds is priced with the promoted win-odds models the training job
 publishes under --model_location (promoted/*.json and current.json, in each
-region's folder: UK/IRE at the top, usa/). If they can't be loaded, every
+region's folder: UK/IRE at the top, usa/); a CatBoost model's trees come
+from its model_file in the same folder (catboost is installed on the workers
+by --additional-python-modules). If they can't be loaded, every
 other table is still rebuilt, model_odds keeps its previous rows, and the job
 fails at the end saying why.
 
@@ -41,7 +43,7 @@ from pyspark.context import SparkContext
 from pyspark.sql.functions import lit
 
 from data_jockey import build, raw_schemas, serving, staging
-from data_jockey.models import MODEL_FOLDERS, ModelError, check_blend, model_region, usable_models
+from data_jockey.models import CATBOOST, MODEL_FOLDERS, ModelError, check_blend, model_region, model_type, usable_models
 from data_jockey.tables import TABLES, ddl_columns
 
 CATALOG = "glue_catalog"
@@ -96,7 +98,16 @@ def read_models(location: str) -> list[dict]:
       if model_region(model) != region:
         raise ModelError(f"{source}: a {model_region(model)} model in the {region} folder")
       documents[source] = model
-  return usable_models(documents)
+
+  models = usable_models(documents)
+  for model in models:
+    if model_type(model) == CATBOOST:
+      key = f"{prefix}{MODEL_FOLDERS[model_region(model)]}{model['model_file']}"
+      try:
+        model["model_bytes"] = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+      except s3.exceptions.NoSuchKey:
+        raise ModelError(f"{model['version']}: its trees s3://{bucket}/{key} are missing")
+  return models
 
 
 def read_blend(location: str) -> dict | None:

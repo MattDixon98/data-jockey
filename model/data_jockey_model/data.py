@@ -7,10 +7,13 @@ input.
 
 Each distinct input SQL expression gets a short column alias (x0, x1...), so
 the same query can carry the inputs of two models (the candidate and the
-current one) even when they differ.
+current one) even when they differ. Categories (the CatBoost trial's ids and
+labels, boosted.py) come as text, aliased c0, c1..., NULL as 'none'.
 """
 
 from __future__ import annotations
+
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -28,15 +31,37 @@ def input_aliases(*input_sets: dict[str, str]) -> dict[str, str]:
   return aliases
 
 
-def training_query(database: str, aliases: dict[str, str], regions: tuple[str, ...] = ("UK_IRE",)) -> str:
+def category_aliases(categories: dict[str, str]) -> dict[str, str]:
+  """SQL expression -> column alias (c0, c1...) for categorical columns."""
+  aliases: dict[str, str] = {}
+  for sql in categories.values():
+    if sql not in aliases:
+      aliases[sql] = f"c{len(aliases)}"
+  return aliases
+
+
+def feature_columns(aliases: dict[str, str], categories: dict[str, str] | None) -> str:
+  """The SELECT list for the inputs: numbers as DOUBLE, categories as text."""
+  columns = [f"CAST({sql} AS DOUBLE) AS {alias}" for sql, alias in aliases.items()]
+  columns += [f"COALESCE(CAST({sql} AS VARCHAR), 'none') AS {alias}" for sql, alias in (categories or {}).items()]
+  return ",\n    ".join(columns)
+
+
+def training_query(
+  database: str,
+  aliases: dict[str, str],
+  regions: tuple[str, ...] = ("UK_IRE",),
+  categories: dict[str, str] | None = None,
+) -> str:
   """Past-snapshot runners of complete races in the given regions
   (runner_features.region: UK_IRE; USA and FR switched off; each has its own model, run.REGIONS),
-  with every input, the region and SP.
+  with every input, the region and SP. `categories` (SQL -> alias, from
+  category_aliases) adds text columns, NULL as 'none'.
 
   The inputs are evaluated against runner_features alone (inside the CTE), so
   their column names can't clash with races or runners columns."""
   region_list = ", ".join(f"'{region}'" for region in regions)
-  input_columns = ",\n    ".join(f"CAST({sql} AS DOUBLE) AS {alias}" for sql, alias in aliases.items())
+  input_columns = feature_columns(aliases, categories)
   return f"""
 WITH features AS (
   SELECT
@@ -60,6 +85,33 @@ JOIN {database}.runners runners
   ON runners.ride_id = features.ride_id
 """
 
+
+
+def snapshot_query(
+  database: str,
+  aliases: dict[str, str],
+  categories: dict[str, str] | None,
+  snapshot: str,
+  first_day: date,
+  last_day: date,
+  regions: tuple[str, ...] = ("UK_IRE",),
+) -> str:
+  """Runners as an earlier snapshot ('t-1', 'today') saw them, races from
+  first_day to last_day: the inputs only, no result (the CatBoost trial joins
+  each ride to its past row for that)."""
+  region_list = ", ".join(f"'{region}'" for region in regions)
+  input_columns = feature_columns(aliases, categories)
+  return f"""
+SELECT
+  ride_id,
+  race_id,
+  race_date,
+  {input_columns}
+FROM {database}.runner_features
+WHERE snapshot = '{snapshot}'
+  AND region IN ({region_list})
+  AND race_date BETWEEN DATE '{first_day:%Y-%m-%d}' AND DATE '{last_day:%Y-%m-%d}'
+"""
 
 def clean_races(rows: pd.DataFrame) -> pd.DataFrame:
   """Races the model can learn from: exactly one winner (no dead heats, no

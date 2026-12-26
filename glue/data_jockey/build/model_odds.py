@@ -7,6 +7,9 @@ For each runner_features row:
   probability = e^score / sum of e^score over the race's runners at that snapshot
   odds        = 1 / probability (and the nearest bookmaker price, for display)
 
+That is a linear model. A CatBoost model (models.CATBOOST) gets its score
+from its trees instead (build/catboost_scoring.py); the softmax is the same.
+
 The SQL expressions come from the model JSON, written so Athena (training)
 and Spark (here) run them the same way. Each region's runners are priced by
 that region's models only (models.by_region; a region with no model yet isn't
@@ -23,7 +26,8 @@ from pyspark.sql.functions import max as spark_max
 from pyspark.sql.functions import sum as spark_sum
 
 from data_jockey import conversions as conv
-from data_jockey.models import by_region, date_ranges
+from data_jockey.build.catboost_scoring import catboost_priced, in_range
+from data_jockey.models import CATBOOST, by_region, date_ranges, model_type
 
 
 def model_score(model: dict) -> Column:
@@ -36,14 +40,9 @@ def model_score(model: dict) -> Column:
 
 
 def model_priced_by(features: DataFrame, model: dict, after: str | None, up_to: str | None) -> DataFrame:
-  in_range = lit(True)
-  if after is not None:
-    in_range = in_range & (col("race_date") > lit(after).cast("date"))
-  if up_to is not None:
-    in_range = in_range & (col("race_date") <= lit(up_to).cast("date"))
   trained_on_race = col("race_date") <= lit(model["trained_on"]["to"]).cast("date")
 
-  return features.where(in_range).select(
+  return features.where(in_range(after, up_to)).select(
     "ride_id",
     "snapshot",
     "snapshot_rank",
@@ -95,8 +94,14 @@ def model_odds(runner_features: DataFrame, models: list[dict]) -> DataFrame:
   priced = []
   for region, region_models in by_region(models).items():
     features = runner_features.where(col("region") == region)
-    for model, after, up_to in date_ranges(region_models):
-      priced.append(model_priced_by(features, model, after, up_to))
+    ranges = date_ranges(region_models)
+    for model, after, up_to in ranges:
+      if model_type(model) != CATBOOST:
+        priced.append(model_priced_by(features, model, after, up_to))
+    # Every CatBoost model of the region in one scoring step.
+    catboost_ranges = [entry for entry in ranges if model_type(entry[0]) == CATBOOST]
+    if catboost_ranges:
+      priced.append(catboost_priced(features, catboost_ranges))
   df = reduce(DataFrame.unionByName, priced)
 
   df = normalise_odds(df)

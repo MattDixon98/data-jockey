@@ -8,8 +8,9 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from conftest import TRUE_WEIGHTS, make_rows
+from conftest import FAST, TRUE_WEIGHTS, interaction_winners, make_rows
 from data_jockey_model import run as running
+from data_jockey_model.boosted import FeatureSet
 from data_jockey_model.data import input_aliases
 
 BLEND_COLUMNS = ["market", "race_id", "ride_id", "race_date", "model_prob", "market_prob", "won"]
@@ -34,6 +35,9 @@ class FakeS3:
   def write_text(self, s3, bucket, key, text, content_type):
     self.documents[key] = json.loads(text) if key.endswith(".json") else text
 
+  def write_bytes(self, s3, bucket, key, body, content_type="application/octet-stream"):
+    self.documents[key] = body
+
   def delete(self, s3, bucket, key):
     self.deleted.append(key)
 
@@ -51,17 +55,24 @@ def fake(monkeypatch, small_inputs):
     region = re.search(r"region IN \('(\w+)'\)", sql).group(1)
     if region in failing:
       raise RuntimeError(f"{region} query failed")
-    rows = make_rows(small_inputs, TRUE_WEIGHTS, input_aliases(small_inputs), seed=2)
+    aliases = input_aliases(small_inputs)
+    rows = make_rows(small_inputs, TRUE_WEIGHTS, aliases, seed=2)
+    if region in s3.interaction:
+      rows = interaction_winners(rows, aliases)
     rows["region"] = region
     return rows
 
   monkeypatch.setattr(running, "REGIONS", MULTI_REGIONS)
   monkeypatch.setattr(running, "INPUTS", small_inputs)
+  monkeypatch.setattr(running, "EXTENDED", FeatureSet("small", small_inputs))
+  monkeypatch.setattr(running, "CATBOOST_SETTINGS", FAST)
+  monkeypatch.setattr(running, "write_bytes", s3.write_bytes)
   monkeypatch.setattr(running, "query", query)
   monkeypatch.setattr(running, "read_json", s3.read_json)
   monkeypatch.setattr(running, "write_text", s3.write_text)
   monkeypatch.setattr(running, "delete", s3.delete)
   s3.failing = failing
+  s3.interaction = set()  # regions whose winners need trees (CatBoost wins there)
   return s3
 
 
@@ -147,3 +158,25 @@ def test_backfill_refuses_cutoffs_the_current_model_covers(fake, tmp_path):
   current_to = date.fromisoformat(fake.documents["model/usa/current.json"]["trained_on"]["to"])
   with pytest.raises(ValueError, match="not before the current model"):
     running.backfill_region(None, None, "bucket", "data_jockey", "s3://bucket/tmp/", "USA", [current_to], str(tmp_path))
+
+
+def test_a_catboost_winner_is_published_with_its_trees(fake):
+  fake.interaction.add("USA")
+  _run()
+  usa = fake.documents["model/usa/current.json"]
+  uk = fake.documents["model/current.json"]
+  assert (usa["type"], uk["type"]) == ("catboost", "linear")
+  # The trees sit in the region's models/ folder, where model_file points.
+  assert usa["model_file"] == f"models/{usa['version']}.cbm"
+  assert isinstance(fake.documents[f"model/usa/{usa['model_file']}"], bytes)
+  assert fake.documents[f"model/usa/promoted/{usa['version']}.json"] == usa
+  assert not any(key.startswith("model/models/") for key in fake.documents)
+
+
+def test_a_dry_run_saves_the_trees_locally(fake, tmp_path):
+  fake.interaction.add("USA")
+  running.run(None, None, "bucket", "data_jockey", "s3://bucket/tmp/", local_dir=str(tmp_path))
+  (usa_json,) = (tmp_path / "usa").glob("*.json")
+  model = json.loads(usa_json.read_text())
+  assert (tmp_path / "usa" / model["model_file"]).stat().st_size > 0
+  assert not any(isinstance(value, bytes) for value in fake.documents.values())

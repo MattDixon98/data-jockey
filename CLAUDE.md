@@ -11,7 +11,7 @@ the subproject directory.
 |-------------|-----------------------------------------|--------------------------------|---------------|
 | `crawlers/` | Daily scraper Lambda → raw S3 bucket     | TypeScript, Node 22, AWS SAM   | Deployed      |
 | `glue/`     | Raw JSON → clean Iceberg tables          | PySpark 3.5.4 (Glue 5.0), SAM  | In progress   |
-| `model/`    | Monthly training of the win-odds weights | Python 3.9 (Glue Python shell), numpy/scipy, SAM | In progress |
+| `model/`    | Monthly training of the win-odds weights | Python 3.9 (Glue Python shell), numpy/scipy, CatBoost, SAM | In progress |
 | `backend/`  | Website + API                            | Django 5.2, DRF, Strawberry GraphQL; Docker on EC2, ECR, SAM | REST (main) + GraphQL APIs, server stack in progress |
 | `dashboard/` | Streamlit charts over the REST API       | Streamlit, pandas, requests    | Local only    |
 
@@ -54,6 +54,7 @@ pytest                                  # synthetic-race tests (pytest.ini sets 
 python scripts/train_local.py [out dir] # dry run on real data from Athena; writes JSON + report locally, publishes nothing
 python scripts/train_local.py --add "name=SQL" --drop name   # try an input change: baseline vs variant on the same weeks, ± SE
 python scripts/train_local.py --trial-region USA [--interact name]   # a region's own model vs pooled with UK/IRE, per region
+python scripts/train_local.py --trial-catboost [--test-end YYYY-MM-DD] [--extended-only] [--depth N] [--learning-rate X]   # CatBoost vs linear, + today/t-1 rows
 python scripts/train_local.py --backfill USA --from 2026-11-07 [--publish]   # a region's earlier weekly models (own promoted/), for an out-of-sample history
 ./scripts/deploy.sh                     # sam deploy + build/upload the data_jockey_model wheel (needs the glue stack)
 aws glue start-job-run --job-name data-jockey-train-model --profile data-jockey --region eu-west-2
@@ -155,6 +156,8 @@ streamlit run app.py              # top-pick ROI by day; DATA_JOCKEY_API_URL (de
   (parsing, odds, comments, measures, races), all re-exported as `conv.<name>`
   (odds → decimal, distance → yards, st-lb → lbs, time → seconds, HTML stripping…).
   Native Spark functions only, **no Python UDFs**. Unparseable/empty/"unknown" values become NULL, never an error.
+  The one agreed exception (24 Dec 2026) is `build/catboost_scoring.py`: CatBoost models are scored by CatBoost in a
+  `mapInPandas` step (one per region, the models broadcast as .cbm bytes); keep Python scoring there only.
 - [build/](glue/data_jockey/build/): the transform step, pure DataFrame transformations, **no I/O**.
   One module per table (`races.py`, `runners.py`…, each with `select_<table>_columns()` and the
   table function; `runner_features/` is a package: targets, horse_history, riders, draw); shared helpers (`latest`, `conform`, snapshot picking, `from_past`, flattening
@@ -212,18 +215,25 @@ Adding/changing a column usually touches all four: raw_schemas → conversions (
 needed) → build → tables DDL, plus tests.
 
 ### model/ (training)
-Conditional logit: each runner's score is a weighted sum of its inputs, a race's win probabilities are
-the softmax of its runners' scores. `data_jockey_model/`: `inputs.py` (inputs as SQL expressions over
+Two kinds of model compete each run (`contest.py`): a conditional logit (each runner's score a weighted sum of its
+inputs) and CatBoost (`boosted.py`: the score from boosted trees, `QuerySoftMax` grouped by race, on `boosted.EXTENDED`:
+the inputs plus race context, left-out columns and jockey/trainer ids as categories); either way a race's win
+probabilities are the softmax of its runners' scores. The lower test log-loss is the candidate; a CatBoost model's
+JSON has `type: catboost`, `features` (name, SQL, kind number|category) and `model_file` (`models/<version>.cbm` in the
+region's folder, written before the JSON; the rebuild loads it). Linear JSONs have `type: linear` or none. `data_jockey_model/`: `inputs.py` (inputs as SQL expressions over
 `runner_features`, plain SQL that both Athena and Spark run), `data.py` (Athena query, races), `fit.py`
 (log-softmax per race, loss + gradient, L-BFGS), `evaluate.py` (log-loss vs SP/random, calibration),
-`pipeline.py` (warm-up, train/validate/test split by date, L2 choice, promotion, report), `aws/` (the
+`pipeline.py` (warm-up, train/validate/test split by date, L2 choice, input comparisons), `contest.py` (linear vs
+CatBoost vs the current model, promotion, report), `aws/` (the
 only AWS code), `run.py` (wires a run). Glue Python shell job `data-jockey-train-model`, monthly on the 1st
 at 05:30, plus weekly on Sundays at 05:00 until 1 Apr 2027 (a second schedule with an `EndDate`: it stops by
 itself, leaving monthly); both before the 07:00 rebuild, which loads the models, so a new one is live that morning. One model
 per region (`run.REGIONS`; a separate US model beat one pooled with UK/IRE, `train_local.py --trial-region`), each
 in its own folder (UK_IRE `model/`, USA `model/usa/`): writes `versions/<date>.json|.md` and copies to `current.json` unless the current model's
-inputs, refitted on the same split (not its stored weights, which may have seen the test weeks), score better on
-the test weeks (12 for UK_IRE, 6 for the USA until it has the history) (`pipeline.compare_on`, also behind `train_local.py --add/--drop`; same inputs = promote). Keep it **Python 3.9-compatible** (`from __future__ import annotations`).
+kind and inputs, refitted on the same split (not its stored weights, which may have seen the test weeks), score better on
+the test weeks (12 for UK_IRE, 6 for the USA until it has the history) (`contest.train`; same kind and inputs = promote;
+`train_local.py --add/--drop` compares linear inputs, `--trial-catboost` CatBoost feature sets against linear, also scored from the today/t-1 files; `--test-end` for an earlier window).
+catboost is pinned to the same version in both jobs (`--additional-python-modules` in both templates, both requirements-dev). Keep it **Python 3.9-compatible** (`from __future__ import annotations`).
 Features update daily in the rebuild; training only refreshes the weights.
 
 ### APIs (backend/api)

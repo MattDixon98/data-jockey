@@ -14,6 +14,7 @@ from data_jockey.models import (
   check_blend,
   check_model,
   date_ranges,
+  model_type,
   model_region,
   usable_models,
 )
@@ -45,6 +46,42 @@ def test_real_model_passes():
 )
 def test_broken_models_say_what_is_wrong(break_it, message):
   model = copy.deepcopy(MODEL)
+  break_it(model)
+  with pytest.raises(ModelError, match="s3://bucket/model/x.json") as error:
+    check_model(model, "s3://bucket/model/x.json")
+  assert message in str(error.value)
+
+
+CATBOOST_MODEL = {
+  "version": "2026-12-28",
+  "type": "catboost",
+  "trained_on": {"from": "2023-08-11", "to": "2026-12-27"},
+  "features": [
+    {"name": "rating_diff", "sql": "rating_diff", "kind": "number"},
+    {"name": "jockey", "sql": "jockey_id", "kind": "category"},
+  ],
+  "model_file": "models/2026-12-28.cbm",
+}
+
+
+def test_catboost_model_passes_and_old_models_are_linear():
+  assert check_model(CATBOOST_MODEL, "fixture") is CATBOOST_MODEL
+  assert model_type(CATBOOST_MODEL) == "catboost"
+  assert model_type(MODEL) == "linear"
+
+
+@pytest.mark.parametrize(
+  "break_it, message",
+  [
+    (lambda m: m.pop("model_file"), "needs 'model_file'"),
+    (lambda m: m.update(features=[]), "needs 'features'"),
+    (lambda m: m["features"][0].pop("sql"), "missing ['sql']"),
+    (lambda m: m["features"][1].update(kind="text"), "kind 'text'"),
+    (lambda m: m.update(type="forest"), "unknown type 'forest'"),
+  ],
+)
+def test_broken_catboost_models_say_what_is_wrong(break_it, message):
+  model = copy.deepcopy(CATBOOST_MODEL)
   break_it(model)
   with pytest.raises(ModelError, match="s3://bucket/model/x.json") as error:
     check_model(model, "s3://bucket/model/x.json")

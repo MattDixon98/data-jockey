@@ -1,4 +1,4 @@
-"""One training run, from query rows to a candidate model and a report.
+"""One training run's building blocks, from query rows to tested models.
 
 1. Clean the rows (one winner, 2+ runners) and drop the warm-up weeks, when
    jockey and trainer rates had almost no history behind them.
@@ -8,26 +8,24 @@
 3. Pick the penalty: fit on train with each L2 value, keep the one with the
    lowest log-loss on validate.
 4. Test: fit on train + validate with that penalty and score the test weeks.
-5. Decide: the current model's inputs go through steps 3-4 on the same split
-   (refit, not its stored weights, which may have been trained on some of the
-   test weeks). The candidate is promoted unless the current inputs score
-   better on test; the same inputs tie, and the newer data wins.
-6. Refit on every usable race with that penalty: those are the published
-   weights. The test numbers describe how well the method works.
 
-`compare()` runs steps 1-4 for any two sets of inputs: the promotion check
-above, and scripts/train_local.py's --add/--drop to try a change locally.
-`region_trial()` (train_local.py --trial-region) asks whether another region
-(the USA) is better served by its own model or by one pooled with UK/IRE.
+contest.py runs the training job on these: the linear model (steps 3-4)
+against CatBoost (boosted.py) on the same split, the winner against the
+current model, then the refit on every usable race that gets published.
 
-Models are plain dicts (the weights JSON): each input's name, SQL, mean,
-spread and weight, plus the penalty, date range and test scores.
+`compare()` runs steps 1-4 for any two sets of inputs: scripts/train_local.py's
+--add/--drop to try a change locally. `region_trial()` (train_local.py
+--trial-region) asks whether another region (the USA) is better served by its
+own model or by one pooled with UK/IRE.
+
+Linear models are plain dicts (the weights JSON): each input's name, SQL,
+mean, spread and weight, plus the penalty, date range and test scores.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
@@ -90,16 +88,12 @@ class Comparison:
   difference: dict  # evaluate.log_loss_difference(variant, baseline)
 
 
-@dataclass
-class TrainingResult:
-  model: dict
-  report: str
-  promote: bool
-
-
-def split_by_date(rows: pd.DataFrame, test_days: int = TEST_DAYS) -> Split:
+def split_by_date(rows: pd.DataFrame, test_days: int = TEST_DAYS, test_end: date | None = None) -> Split:
   """Drop the warm-up, then train / validate / test in date order. With a
-  region column each region has its own warm-up (its data starts later)."""
+  region column each region has its own warm-up (its data starts later).
+  `test_end` (a trial's earlier window) drops every race after it."""
+  if test_end is not None:
+    rows = rows[rows["race_date"] <= pd.Timestamp(test_end)]
   last_day = rows["race_date"].max()
   test_start = last_day - timedelta(days=test_days - 1)
   validate_start = test_start - timedelta(days=VALIDATE_DAYS)
@@ -186,8 +180,8 @@ def fit_and_test(split: Split, inputs: dict[str, str], aliases: dict[str, str]) 
   return Tested(inputs, l2, validation_scores, model, probs, scores), races
 
 
-def prepare(raw_rows: pd.DataFrame, test_days: int = TEST_DAYS) -> Split:
-  split = split_by_date(clean_races(raw_rows), test_days)
+def prepare(raw_rows: pd.DataFrame, test_days: int = TEST_DAYS, test_end: date | None = None) -> Split:
+  split = split_by_date(clean_races(raw_rows), test_days, test_end)
   if split.validate.empty or split.test.empty:
     raise ValueError("not enough recent races for the validate and test weeks")
   return split
@@ -240,45 +234,6 @@ def region_trial(
     difference = evaluate.log_loss_difference(pooled_probs, separate.probs, races)
     results.append(RegionResult(region, separate, pooled_scores, difference))
   return results, pooled, render_region_trial(split, inputs, pooled, results)
-
-
-def train(
-  raw_rows: pd.DataFrame,
-  inputs: dict[str, str],
-  aliases: dict[str, str],
-  current: dict | None,
-  version: str,
-  created_at: str,
-  region: str = "UK_IRE",
-  test_days: int = TEST_DAYS,
-) -> TrainingResult:
-  """One region's candidate (runner_features.region), compared with that
-  region's current model."""
-  split = prepare(raw_rows, test_days)
-
-  comparison = None
-  if current is None:
-    candidate, _ = fit_and_test(split, inputs, aliases)
-    promote = True
-  else:
-    current_inputs = {item["name"]: item["sql"] for item in current["inputs"]}
-    comparison = compare_on(split, current_inputs, inputs, aliases)
-    candidate = comparison.variant
-    promote = inputs == current_inputs or comparison.difference["mean"] <= 0
-
-  standardiser, weights = fit_model(split.everything, inputs, aliases, candidate.l2)
-  model = {
-    "version": version,
-    "region": region,
-    "created_at": created_at,
-    "l2": candidate.l2,
-    "trained_on": date_range(split.everything),
-    **model_dict(inputs, standardiser, weights),
-    "test": {**date_range(split.test), **{k: v for k, v in candidate.scores.items() if k != "calibration"}},
-  }
-
-  report = render_report(model, split, candidate, current, comparison, promote)
-  return TrainingResult(model=model, report=report, promote=promote)
 
 
 # --- Report -------------------------------------------------------------------
@@ -350,46 +305,6 @@ def penalty_table(tested: Tested) -> str:
     [l2, f"{score:.4f}", "chosen" if l2 == tested.l2 else ""] for l2, score in tested.validation_scores.items()
   ]
   return _table(["L2", "Validation log-loss", ""], rows)
-
-
-def render_report(
-  model: dict,
-  split: Split,
-  candidate: Tested,
-  current: dict | None,
-  comparison: Comparison | None,
-  promote: bool,
-) -> str:
-  if comparison is None:
-    decision = "**Promoted**: first model, nothing to beat."
-  else:
-    verdict = "**Promoted**" if promote else "**Not promoted**"
-    decision = (
-      f"{verdict}: test log-loss {candidate.scores['log_loss']:.4f} vs {comparison.baseline.scores['log_loss']:.4f} "
-      f"for the current model's inputs ({current['version']}), refitted on the same weeks.\n\n"
-      "Difference: " + describe_difference(comparison.difference, "the current inputs") + "."
-    )
-
-  columns = [("This model", candidate.scores)]
-  if comparison is not None:
-    columns.append(("Current inputs, refitted", comparison.baseline.scores))
-
-  calibration_rows = [
-    [band["band"], band["runners"], f"{band['predicted']:.1%}", f"{band['actual']:.1%}"]
-    for band in candidate.scores["calibration"]
-  ]
-
-  return "\n\n".join([
-    f"# Model {model['version']}, {model['region']}",
-    decision,
-    "## Data\n\n" + periods_table(split, model["trained_on"]),
-    "## Penalty (L2), chosen on the validation weeks\n\n" + penalty_table(candidate),
-    "## Test weeks\n\nLower log-loss is better. SP has its margin removed with Shin's method.\n\n"
-    + scores_table(columns),
-    "## Calibration (test weeks)\n\nRunners grouped by the probability this model gave them, and how often they won.\n\n"
-    + _table(["Predicted", "Runners", "Average predicted", "Actually won"], calibration_rows),
-    "## Weights (published)\n\n" + weights_table(model),
-  ]) + "\n"
 
 
 def render_comparison(split: Split, comparison: Comparison) -> str:
