@@ -556,3 +556,43 @@ def test_snapshot(spark, raw, expected):
 )
 def test_snapshot_rank(spark, raw, expected):
   assert convert(spark, c.snapshot_rank, raw) == expected
+
+
+
+def test_market_probabilities_are_shin_per_race_and_snapshot(spark):
+  """model_value.with_market_probabilities (windows) gives what solving each
+  race and snapshot on its own and joining back gave (the old self-join,
+  which Spark 3.5 failed to plan on the job's data)."""
+  from pyspark.sql import Window
+  from pyspark.sql.functions import collect_list
+  from pyspark.sql.functions import sum as spark_sum
+
+  from data_jockey.build.model_value import with_market_probabilities
+
+  markets = {(1, "past"): SHIN_RACE, (1, "t-1"): [2.0, 3.0, 9.0, 9.0], (2, "past"): [1.5, 4.0, 6.0], (3, "past"): [1.8, 2.2]}
+  rows = [
+    (race_id * 100 + i, race_id, snapshot, decimal)
+    for (race_id, snapshot), decimals in markets.items()
+    for i, decimal in enumerate(decimals)
+  ]
+  df = spark.createDataFrame(rows, "ride_id long, race_id long, snapshot string, market_odds_decimal double")
+
+  implied = df.withColumn("_implied", lit(1.0) / col("market_odds_decimal"))
+  races = implied.groupBy("race_id", "snapshot").agg(
+    collect_list("_implied").alias("_all"),
+    spark_sum("_implied").alias("_book"),
+  )
+  races = races.withColumn("_z", c.shin_z(col("_all"))).drop("_all")
+  expected = implied.join(races, ["race_id", "snapshot"])
+  shin = expected.withColumn("_shin", c.shin_probability(col("_implied"), col("_book"), col("_z")))
+  field = Window.partitionBy("race_id", "snapshot")
+  expected = shin.withColumn("market_prob", col("_shin") / spark_sum("_shin").over(field))
+  expected = {(row.ride_id, row.snapshot): (row._z, row.market_prob, row._book * 100) for row in expected.collect()}
+
+  result = with_market_probabilities(df).collect()
+  assert len(result) == len(rows)
+  for row in result:
+    z, prob, book = expected[(row.ride_id, row.snapshot)]
+    assert (row._z, row.market_prob, row.book_percentage) == pytest.approx((z, prob, book), abs=1e-12)
+  # Every runner carries its own race's z: 8 runners, 4, 3, 2 (proportional).
+  assert len({(row.race_id, row.snapshot, row._z) for row in result}) == len(markets)
