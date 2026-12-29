@@ -342,7 +342,9 @@ TABLES: dict[str, str] = {
           model_odds          STRING  COMMENT 'Nearest standard bookmaker price, e.g. 10/3, Evens',
           model_rank          INT     COMMENT '1 = our favourite in the race at this snapshot',
           field_size          INT     COMMENT 'Runners the probability is shared across',
-          region              STRING  COMMENT 'UK_IRE or USA: the region whose model priced it'
+          region              STRING  COMMENT 'UK_IRE or USA: the region whose model priced it',
+          places              INT     COMMENT 'Places paid under standard each-way terms: 2 for 5-7 runners, 3 for 8+, 4 in a 16+ runner handicap; NULL under 5',
+          place_prob          DOUBLE  COMMENT 'Chance of finishing in the first `places` (Harville, from model_prob); sums to places per race and snapshot'
       ) USING iceberg
       PARTITIONED BY (months(race_date))
   """,

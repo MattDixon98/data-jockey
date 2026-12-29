@@ -2,6 +2,7 @@
 the fixtures (see conftest.py) with the fixture models."""
 
 import math
+from itertools import permutations
 
 import pytest
 from pyspark.sql.functions import col, expr, lit
@@ -9,7 +10,7 @@ from pyspark.sql.functions import sum as spark_sum
 
 from conftest import FRATAS, MODEL, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_MODEL, US_RACE, snapshot_json
 from data_jockey import build
-from data_jockey.build.model_odds import model_odds
+from data_jockey.build.model_odds import harville_place_prob, model_odds
 from data_jockey.build.model_scorecard import graded_view_rows, model_calibration, model_scorecard
 from data_jockey.build.model_value import MAX_MARKET_ODDS_DECIMAL, MIN_EXPECTED_VALUE, MIN_MODEL_PROB, model_value
 from data_jockey.tables import TABLE_KEYS
@@ -101,6 +102,56 @@ def test_model_odds_favourite_is_rank_one(snapshot_tables):
     favourite = max(rows, key=lambda r: r.model_prob)
     assert favourite.model_rank == 1
     assert {r.field_size for r in rows} == {len(rows)}
+
+
+def _harville_by_hand(probs: list[float], places: int) -> list[float]:
+  """Every finishing order of the first `places`, by Harville's method."""
+  chances = [0.0] * len(probs)
+  for order in permutations(range(len(probs)), places):
+    chance, left = 1.0, 1.0
+    for runner in order:
+      chance *= probs[runner] / left
+      left -= probs[runner]
+    for runner in order:
+      chances[runner] += chance
+  return chances
+
+
+@pytest.mark.parametrize("places", [None, 2, 3, 4])
+def test_harville_place_prob_matches_every_finishing_order(spark, places):
+  weights = [9, 5, 4, 3, 2, 2, 1]
+  probs = [w / sum(weights) for w in weights]
+  field = [(ride, prob) for ride, prob in enumerate(probs)]
+  df = spark.createDataFrame(
+    [(ride, prob, field, places) for ride, prob in field],
+    "ride_id bigint, prob double, field array<struct<ride_id: bigint, prob: double>>, places int",
+  )
+  chance = harville_place_prob(col("field"), col("ride_id"), col("prob"), col("places"))
+  got = {row.ride_id: row.chance for row in df.select("ride_id", chance.alias("chance")).collect()}
+  if places is None:
+    assert set(got.values()) == {None}
+    return
+  expected = _harville_by_hand(probs, places)
+  for ride in got:
+    assert got[ride] == pytest.approx(expected[ride])
+  assert sum(got.values()) == pytest.approx(places)
+
+
+@pytest.mark.parametrize("fixture", ["tables", "snapshot_tables"])
+def test_model_odds_place_chances_sum_to_the_places(request, fixture):
+  odds = request.getfixturevalue(fixture)["model_odds"]
+  races = {}
+  for row in odds.collect():
+    races.setdefault((row.race_id, row.snapshot), []).append(row)
+  assert any(rows[0].places for rows in races.values())
+  for rows in races.values():
+    assert {r.places for r in rows} == {rows[0].places}
+    if rows[0].places is None:
+      assert {r.place_prob for r in rows} == {None}
+      continue
+    assert sum(r.place_prob for r in rows) == pytest.approx(rows[0].places)
+    for row in rows:
+      assert row.model_prob <= row.place_prob <= 1.0 + 1e-9
 
 
 def test_model_odds_reshare_as_the_field_shrinks(snapshot_tables):

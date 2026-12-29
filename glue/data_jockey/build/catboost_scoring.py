@@ -27,7 +27,7 @@ from pyspark.sql.types import DoubleType, StructField, StructType
 from data_jockey.models import ModelError
 
 NUMBER, CATEGORY = "number", "category"
-PASSTHROUGH = ["ride_id", "snapshot", "snapshot_rank", "race_id", "race_date", "horse_id", "region"]
+PASSTHROUGH = ["ride_id", "snapshot", "snapshot_rank", "race_id", "race_date", "horse_id", "region", "has_handicap"]
 
 
 def in_range(after: str | None, up_to: str | None) -> Column:
