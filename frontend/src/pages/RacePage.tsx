@@ -7,6 +7,7 @@ import {
   marketFavourites,
   OurFavouriteBadge,
   OurOdds,
+  PlaceBadge,
   Status,
   ValueBadge,
 } from "../components";
@@ -83,7 +84,8 @@ export default function RacePage() {
                       {runner.horse.name}
                       {runner.status !== "RUNNER" && <span className="tag">non-runner</span>}{" "}
                       {favourites.has(runner.ride_id) && <FavouriteBadge />}{" "}
-                      {isOurFavourite(runner) && <OurFavouriteBadge />} <ValueBadge runner={runner} />
+                      {isOurFavourite(runner) && <OurFavouriteBadge />} <ValueBadge runner={runner} />{" "}
+                      <PlaceBadge runner={runner} />
                       <div className="muted small">
                         {[runner.horse_age ? `${runner.horse_age}yo` : null, runner.weight, runner.official_rating ? `OR ${runner.official_rating}` : null]
                           .filter(Boolean)

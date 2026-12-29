@@ -16,6 +16,8 @@
   --ours-text: #fcd34d;
   --chance-bg: #172f45;
   --chance-text: #93c5fd;
+  --place-bg: #2a2440;
+  --place-text: #c4b5fd;
   --error: #ff8a80;
 }
 
@@ -150,6 +152,7 @@ select {
 .badge.favourite { background: var(--fav-bg); color: var(--fav-text); }
 .badge.ours { background: var(--ours-bg); color: var(--ours-text); }
 .badge.chance { background: var(--chance-bg); color: var(--chance-text); }
+.badge.place { background: var(--place-bg); color: var(--place-text); }
 .tag { border: 1px solid var(--line); color: var(--muted); font-weight: 400; margin-left: 6px; }
 
 @media (max-width: 600px) {

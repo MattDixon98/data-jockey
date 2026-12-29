@@ -15,6 +15,10 @@ export interface ModelOdds {
   model_odds_decimal: number | null;
   model_rank: number | null;
   in_sample: boolean;
+  /** Places paid under standard each-way terms; null under 5 runners (win only). */
+  places: number | null;
+  /** Our chance of finishing in the first `places`. */
+  place_prob: number | null;
 }
 
 export interface ModelValue {
