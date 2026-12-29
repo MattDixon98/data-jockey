@@ -16,7 +16,8 @@ times, weights, prizes), races (race type, going, region, results).
 from data_jockey.conversions.comments import had_trouble, run_style
 from data_jockey.conversions.measures import distance_band, distance_yards, lengths, prize_amount, prize_currency
 from data_jockey.conversions.measures import time_seconds, weight_lbs
-from data_jockey.conversions.odds import ODDS_LADDER, fractional_odds, odds_decimal, shin_probability, shin_z
+from data_jockey.conversions.odds import MAX_EACH_WAY_PLACES, ODDS_LADDER, each_way_fraction, each_way_places
+from data_jockey.conversions.odds import fractional_odds, odds_decimal, shin_probability, shin_z
 from data_jockey.conversions.parsing import empty_to_null, headgear_symbols, lifetime_stat, snapshot, snapshot_rank
 from data_jockey.conversions.parsing import strip_html
 from data_jockey.conversions.races import MODEL_REGIONS, UK_IRE_COUNTRY_CODES, finish_position, form_score, going_group
@@ -24,11 +25,14 @@ from data_jockey.conversions.races import model_region, non_finisher_reason, off
 from data_jockey.conversions.races import race_type, result_status
 
 __all__ = [
+  "MAX_EACH_WAY_PLACES",
   "MODEL_REGIONS",
   "ODDS_LADDER",
   "UK_IRE_COUNTRY_CODES",
   "distance_band",
   "distance_yards",
+  "each_way_fraction",
+  "each_way_places",
   "empty_to_null",
   "finish_position",
   "form_score",
