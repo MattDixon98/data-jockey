@@ -192,7 +192,8 @@ model `test_run.MULTI_REGIONS`), and `test_only_uk_ire_is_live` pins the live se
 per region (`runner_features.region`: UK_IRE, USA; a JSON's `region`, none = UK_IRE), each region's runners by
 its own models only, each race by the newest one trained only on earlier races; the job reads each region's
 folder under `--model_location` (`models.MODEL_FOLDERS`: UK_IRE at the top, `usa/`), and if that fails it still
-writes every other table and fails at the end. The blend is UK_IRE only; every region gets undervalued flags, and the
+writes every other table and fails at the end. Each row also has a place chance: `places` by standard each-way terms
+(`each_way_places`), `place_prob` by Harville from `model_prob` (Spark array functions, `harville_place_prob`). The blend is UK_IRE only; every region gets undervalued flags, and the
 scorecard/calibration grade each region on its own (`region` all, UK_IRE, USA).
 `model_value` puts our probability next to the market's (SP for past rows, the forecast for t-1/today; margin
 removed with Shin's method, `conversions.shin_z`) with the undervalued flag, decided on `blended_prob` when
