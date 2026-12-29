@@ -96,6 +96,7 @@ def load_snapshot():
   for region, bets in [("all", 10), ("UK_IRE", 7), ("USA", 3)]:
     models.ModelScorecard.objects.create(
       view="after_race", period_type="all", period="all", race_group="all", region=region, bets=bets,
+      place_roi_model=-0.05,
     )
   models.ModelScorecard.objects.create(
     view="site_pick", period_type="all", period="all", race_group="all", region="all", bets=4, clv=0.05, clv_shortened=0.75,

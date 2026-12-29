@@ -333,6 +333,19 @@ class ModelScorecard(SnapshotModel):
     help_text="The same on the market favourite (SP, or the forecast for site_pick).",
   )
   top_pick_roi_market = models.FloatField(null=True, help_text="top_pick_profit_market per unit staked.")
+  place_races = models.IntegerField(
+    null=True, help_text="Races with places (5+ runners ran): the place bets stake 1 unit on each."
+  )
+  place_profit_model = models.FloatField(
+    null=True,
+    help_text=(
+      "Profit of 1 unit per race with places (5+ runners) on our favourite to place, on standard each-way terms at SP "
+      "(1/4 or 1/5 of the odds; joint favourites split the unit)."
+    ),
+  )
+  place_roi_model = models.FloatField(null=True, help_text="place_profit_model per unit staked.")
+  place_profit_market = models.FloatField(null=True, help_text="The same on the market favourite.")
+  place_roi_market = models.FloatField(null=True, help_text="place_profit_market per unit staked.")
   clv = models.FloatField(
     null=True,
     help_text=(

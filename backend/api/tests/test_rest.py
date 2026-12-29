@@ -146,6 +146,7 @@ class ListTests(ApiTestCase):
     rows = self.data("/scorecard/?view=after_race")
     self.assertEqual({row["region"]: row["bets"] for row in rows}, {"all": 10, "UK_IRE": 7, "USA": 3})
     self.assertEqual([row["bets"] for row in self.data("/scorecard/?view=after_race&region=USA")], [3])
+    self.assertEqual({row["place_roi_model"] for row in rows}, {-0.05})
     (site_pick,) = self.data("/scorecard/?view=site_pick")
     self.assertEqual(
       {key: site_pick[key] for key in ("clv", "clv_shortened", "moved_runners", "moved_our_way", "open_moved_our_way")},
