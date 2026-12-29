@@ -254,6 +254,14 @@ class ModelOdds(SnapshotModel):
   model_odds = models.TextField(null=True)
   model_rank = models.IntegerField(null=True, help_text="1 = our favourite.")
   field_size = models.IntegerField(null=True)
+  places = models.IntegerField(
+    null=True,
+    help_text="Places paid under standard each-way terms: 2 for 5-7 runners, 3 for 8+, 4 in a 16+ runner handicap; "
+    "null under 5 runners (win only).",
+  )
+  place_prob = models.FloatField(
+    null=True, help_text="Our chance of the horse finishing in the first `places` (Harville's method, from model_prob)."
+  )
 
   class Meta(SnapshotModel.Meta):
     db_table = "model_odds"

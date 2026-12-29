@@ -146,6 +146,8 @@ class ModelOdds:
   model_odds: auto
   model_rank: auto
   field_size: auto
+  places: auto
+  place_prob: auto
 
 
 @strawberry_django.type(models.ModelValue, description="Our probability next to the market's (margin removed), and the undervalued flag.")

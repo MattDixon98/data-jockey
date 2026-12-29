@@ -127,6 +127,8 @@ class ModelOddsSerializer(serializers.ModelSerializer):
       "model_odds",
       "model_rank",
       "field_size",
+      "places",
+      "place_prob",
     ]
 
 

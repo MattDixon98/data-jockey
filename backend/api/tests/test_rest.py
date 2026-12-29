@@ -42,6 +42,7 @@ class RacecardTests(ApiTestCase):
     runner = self.data(f"/meetings/?date={DAY}")[0]["races"][0]["runners"][0]
     self.assertEqual(runner["horse"], {"horse_id": 101, "name": "Horse 101"})
     self.assertEqual((runner["model_odds"]["snapshot"], runner["model_odds"]["model_prob"]), ("today", 0.25))
+    self.assertEqual((runner["model_odds"]["places"], runner["model_odds"]["place_prob"]), (2, 0.5))
     self.assertFalse(runner["model_value"]["undervalued"])
 
   def test_model_rows_at_an_earlier_snapshot(self):
