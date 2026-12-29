@@ -38,7 +38,7 @@ def _model_rows(ride_id, race_id, horse_id, snapshot, rank, prob, undervalued=No
   models.ModelOdds.objects.create(
     ride_id=ride_id, snapshot=snapshot, snapshot_rank=rank, race_id=race_id, race_date=RACE_DAY,
     horse_id=horse_id, model_version="2026-11-13", in_sample=False, model_prob=prob,
-    model_odds_decimal=1 / prob, model_odds=f"{1 / prob - 1:.0f}/1", model_rank=1,
+    model_odds_decimal=1 / prob, model_odds=f"{1 / prob - 1:.0f}/1", model_rank=1, places=2, place_prob=2 * prob,
   )
   if undervalued is not None:
     models.ModelValue.objects.create(
@@ -96,6 +96,7 @@ def load_snapshot():
   for region, bets in [("all", 10), ("UK_IRE", 7), ("USA", 3)]:
     models.ModelScorecard.objects.create(
       view="after_race", period_type="all", period="all", race_group="all", region=region, bets=bets,
+      place_roi_model=-0.05,
     )
   models.ModelScorecard.objects.create(
     view="site_pick", period_type="all", period="all", race_group="all", region="all", bets=4, clv=0.05, clv_shortened=0.75,

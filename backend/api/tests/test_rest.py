@@ -42,6 +42,7 @@ class RacecardTests(ApiTestCase):
     runner = self.data(f"/meetings/?date={DAY}")[0]["races"][0]["runners"][0]
     self.assertEqual(runner["horse"], {"horse_id": 101, "name": "Horse 101"})
     self.assertEqual((runner["model_odds"]["snapshot"], runner["model_odds"]["model_prob"]), ("today", 0.25))
+    self.assertEqual((runner["model_odds"]["places"], runner["model_odds"]["place_prob"]), (2, 0.5))
     self.assertFalse(runner["model_value"]["undervalued"])
 
   def test_model_rows_at_an_earlier_snapshot(self):
@@ -145,6 +146,7 @@ class ListTests(ApiTestCase):
     rows = self.data("/scorecard/?view=after_race")
     self.assertEqual({row["region"]: row["bets"] for row in rows}, {"all": 10, "UK_IRE": 7, "USA": 3})
     self.assertEqual([row["bets"] for row in self.data("/scorecard/?view=after_race&region=USA")], [3])
+    self.assertEqual({row["place_roi_model"] for row in rows}, {-0.05})
     (site_pick,) = self.data("/scorecard/?view=site_pick")
     self.assertEqual(
       {key: site_pick[key] for key in ("clv", "clv_shortened", "moved_runners", "moved_our_way", "open_moved_our_way")},

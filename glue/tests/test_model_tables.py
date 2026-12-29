@@ -2,6 +2,7 @@
 the fixtures (see conftest.py) with the fixture models."""
 
 import math
+from itertools import permutations
 
 import pytest
 from pyspark.sql.functions import col, expr, lit
@@ -9,7 +10,7 @@ from pyspark.sql.functions import sum as spark_sum
 
 from conftest import FRATAS, MODEL, SETTLED_RACE, UK_RACE, UPCOMING_RACE, US_MODEL, US_RACE, snapshot_json
 from data_jockey import build
-from data_jockey.build.model_odds import model_odds
+from data_jockey.build.model_odds import harville_place_prob, model_odds
 from data_jockey.build.model_scorecard import graded_view_rows, model_calibration, model_scorecard
 from data_jockey.build.model_value import MAX_MARKET_ODDS_DECIMAL, MIN_EXPECTED_VALUE, MIN_MODEL_PROB, model_value
 from data_jockey.tables import TABLE_KEYS
@@ -101,6 +102,56 @@ def test_model_odds_favourite_is_rank_one(snapshot_tables):
     favourite = max(rows, key=lambda r: r.model_prob)
     assert favourite.model_rank == 1
     assert {r.field_size for r in rows} == {len(rows)}
+
+
+def _harville_by_hand(probs: list[float], places: int) -> list[float]:
+  """Every finishing order of the first `places`, by Harville's method."""
+  chances = [0.0] * len(probs)
+  for order in permutations(range(len(probs)), places):
+    chance, left = 1.0, 1.0
+    for runner in order:
+      chance *= probs[runner] / left
+      left -= probs[runner]
+    for runner in order:
+      chances[runner] += chance
+  return chances
+
+
+@pytest.mark.parametrize("places", [None, 2, 3, 4])
+def test_harville_place_prob_matches_every_finishing_order(spark, places):
+  weights = [9, 5, 4, 3, 2, 2, 1]
+  probs = [w / sum(weights) for w in weights]
+  field = [(ride, prob) for ride, prob in enumerate(probs)]
+  df = spark.createDataFrame(
+    [(ride, prob, field, places) for ride, prob in field],
+    "ride_id bigint, prob double, field array<struct<ride_id: bigint, prob: double>>, places int",
+  )
+  chance = harville_place_prob(col("field"), col("ride_id"), col("prob"), col("places"))
+  got = {row.ride_id: row.chance for row in df.select("ride_id", chance.alias("chance")).collect()}
+  if places is None:
+    assert set(got.values()) == {None}
+    return
+  expected = _harville_by_hand(probs, places)
+  for ride in got:
+    assert got[ride] == pytest.approx(expected[ride])
+  assert sum(got.values()) == pytest.approx(places)
+
+
+@pytest.mark.parametrize("fixture", ["tables", "snapshot_tables"])
+def test_model_odds_place_chances_sum_to_the_places(request, fixture):
+  odds = request.getfixturevalue(fixture)["model_odds"]
+  races = {}
+  for row in odds.collect():
+    races.setdefault((row.race_id, row.snapshot), []).append(row)
+  assert any(rows[0].places for rows in races.values())
+  for rows in races.values():
+    assert {r.places for r in rows} == {rows[0].places}
+    if rows[0].places is None:
+      assert {r.place_prob for r in rows} == {None}
+      continue
+    assert sum(r.place_prob for r in rows) == pytest.approx(rows[0].places)
+    for row in rows:
+      assert row.model_prob <= row.place_prob <= 1.0 + 1e-9
 
 
 def test_model_odds_reshare_as_the_field_shrinks(snapshot_tables):
@@ -281,8 +332,9 @@ def test_site_pick_falls_back_to_t1(out_of_sample, snapshot_tables):
   assert site_pick == {"t-1"}
 
 
-def test_scorecard_numbers_match_the_rows(out_of_sample):
+def test_scorecard_numbers_match_the_rows(out_of_sample, snapshot_tables):
   _, graded = out_of_sample
+  handicaps = {r.race_id: r.has_handicap for r in snapshot_tables["races"].select("race_id", "has_handicap").collect()}
   scorecard = model_scorecard(graded)
   for view in ("after_race", "site_pick"):
     rows = graded.where(col("view") == view).collect()
@@ -309,6 +361,22 @@ def test_scorecard_numbers_match_the_rows(out_of_sample):
       pick_profit = sum(stake * (r.sp_decimal - 1) if r.won else -stake for r in picks)
       assert getattr(card, f"top_pick_profit_{source}") == pytest.approx(pick_profit)
       assert getattr(card, f"top_pick_roi_{source}") == pytest.approx(pick_profit)  # 1 race = 1 unit
+
+    # Backed to place on each-way terms for the field that ran (by hand: 1/4 for 5-7 or a 12+ handicap, else 1/5).
+    ran, handicap = len(rows), bool(handicaps[SETTLED_RACE])
+    places = None if ran < 5 else 2 if ran < 8 else 4 if handicap and ran >= 16 else 3
+    fraction = 0.25 if ran < 8 or (handicap and ran >= 12) else 0.2
+    for row in rows:
+      assert row.places == places
+      assert row.placed == (row.finish_position is not None and row.finish_position <= places)
+    assert any(r.placed for r in rows) and not all(r.placed for r in rows)
+    for source in ("model", "market"):
+      picks = [r for r in rows if getattr(r, f"{source}_rank") == 1]
+      stake = 1 / len(picks)
+      place_profit = sum(stake * fraction * (r.sp_decimal - 1) if r.placed else -stake for r in picks)
+      assert getattr(card, f"place_profit_{source}") == pytest.approx(place_profit)
+      assert getattr(card, f"place_roi_{source}") == pytest.approx(place_profit)
+    assert card.place_races == 1
     # SP is the same for both views: site_pick bets are settled at the race's SP too.
     assert all(r.sp_prob is not None for r in rows)
 

@@ -596,3 +596,26 @@ def test_market_probabilities_are_shin_per_race_and_snapshot(spark):
     assert (row._z, row.market_prob, row.book_percentage) == pytest.approx((z, prob, book), abs=1e-12)
   # Every runner carries its own race's z: 8 runners, 4, 3, 2 (proportional).
   assert len({(row.race_id, row.snapshot, row._z) for row in result}) == len(markets)
+
+
+@pytest.mark.parametrize(
+  "field_size, has_handicap, places, fraction",
+  [
+    (4, False, None, None),
+    (5, False, 2, 0.25),
+    (7, True, 2, 0.25),
+    (8, False, 3, 0.2),
+    (11, True, 3, 0.2),
+    (12, True, 3, 0.25),
+    (15, False, 3, 0.2),
+    (16, False, 3, 0.2),
+    (16, True, 4, 0.25),
+  ],
+)
+def test_each_way_terms(spark, field_size, has_handicap, places, fraction):
+  df = spark.createDataFrame([(field_size, has_handicap)], "field_size int, has_handicap boolean")
+  terms = [
+    c.each_way_places(col("field_size"), col("has_handicap")),
+    c.each_way_fraction(col("field_size"), col("has_handicap")),
+  ]
+  assert tuple(df.select(*terms).first()) == (places, fraction)

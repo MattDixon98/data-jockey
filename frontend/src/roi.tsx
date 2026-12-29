@@ -1,5 +1,5 @@
-// Top-pick ROI over time: 1 unit per race at SP on our favourite vs the market's,
-// from the daily scorecard rows (period_type=day). A plain SVG chart, no chart library.
+// Top-pick ROI over time: 1 unit per race at SP on our favourite vs the market's, to win
+// or to place, from the daily scorecard rows (period_type=day). A plain SVG chart, no chart library.
 
 import { useCallback, useState } from "react";
 
@@ -15,6 +15,25 @@ export interface RoiPoint {
 
 type Line = "model" | "market";
 
+/** To win (top_pick_*), or to place on each-way terms (place_*, races with 5+ runners only). */
+export type Bet = "win" | "place";
+
+/** A day's ROI, profit and races staked on, for one bet and line. */
+function dayResult(row: ScorecardRow, bet: Bet, line: Line) {
+  if (bet === "place") {
+    return {
+      roi: line === "model" ? row.place_roi_model : row.place_roi_market,
+      profit: line === "model" ? row.place_profit_model : row.place_profit_market,
+      races: row.place_races ?? 0,
+    };
+  }
+  return {
+    roi: line === "model" ? row.top_pick_roi_model : row.top_pick_roi_market,
+    profit: line === "model" ? row.top_pick_profit_model : row.top_pick_profit_market,
+    races: row.races,
+  };
+}
+
 // Ours in the site's accent green, the market as the muted, dashed benchmark.
 export const LINES: { key: Line; label: string; className: string }[] = [
   { key: "model", label: "Our favourite", className: "ours" },
@@ -26,19 +45,20 @@ export const LINES: { key: Line; label: string; className: string }[] = [
  * races so far (each strategy stakes 1 unit per race); a day without a profit for
  * a line doesn't count towards that line.
  */
-export function roiByDay(rows: ScorecardRow[], cumulative: boolean): RoiPoint[] {
+export function roiByDay(rows: ScorecardRow[], cumulative: boolean, bet: Bet = "win"): RoiPoint[] {
   const days = [...rows].sort((a, b) => a.period.localeCompare(b.period));
   if (!cumulative) {
     return days.map((row) => ({
       day: row.period,
-      races: row.races,
-      model: row.top_pick_roi_model,
-      market: row.top_pick_roi_market,
+      races: dayResult(row, bet, "model").races,
+      model: dayResult(row, bet, "model").roi,
+      market: dayResult(row, bet, "market").roi,
     }));
   }
   const totals = { model: { profit: 0, races: 0 }, market: { profit: 0, races: 0 } };
-  const running = (line: Line, profit: number | null, races: number): number | null => {
+  const running = (row: ScorecardRow, line: Line): number | null => {
     const total = totals[line];
+    const { profit, races } = dayResult(row, bet, line);
     if (profit !== null) {
       total.profit += profit;
       total.races += races;
@@ -47,9 +67,9 @@ export function roiByDay(rows: ScorecardRow[], cumulative: boolean): RoiPoint[] 
   };
   return days.map((row) => ({
     day: row.period,
-    races: row.races,
-    model: running("model", row.top_pick_profit_model, row.races),
-    market: running("market", row.top_pick_profit_market, row.races),
+    races: dayResult(row, bet, "model").races,
+    model: running(row, "model"),
+    market: running(row, "market"),
   }));
 }
 

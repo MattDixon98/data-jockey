@@ -15,6 +15,10 @@ export interface ModelOdds {
   model_odds_decimal: number | null;
   model_rank: number | null;
   in_sample: boolean;
+  /** Places paid under standard each-way terms; null under 5 runners (win only). */
+  places: number | null;
+  /** Our chance of finishing in the first `places`. */
+  place_prob: number | null;
 }
 
 export interface ModelValue {
@@ -120,6 +124,12 @@ export interface ScorecardRow {
   top_pick_profit_market: number | null;
   top_pick_roi_model: number | null;
   top_pick_roi_market: number | null;
+  /** Backing the same favourites to place: each-way terms at SP, races with 5+ runners. */
+  place_races: number | null;
+  place_profit_model: number | null;
+  place_profit_market: number | null;
+  place_roi_model: number | null;
+  place_roi_market: number | null;
 }
 
 export interface SnapshotInfo {

@@ -7,6 +7,11 @@ For each runner_features row:
   probability = e^score / sum of e^score over the race's runners at that snapshot
   odds        = 1 / probability (and the nearest bookmaker price, for display)
 
+Each runner's chance of a place (place_prob) comes from the race's win
+chances by Harville's method: once some runners have finished, each one left
+takes the next place with its win chance shared out over what's left. A
+place is the bookmakers' standard UK/IRE each-way terms (conv.each_way_places).
+
 That is a linear model. A CatBoost model (models.CATBOOST) gets its score
 from its trees instead (build/catboost_scoring.py); the softmax is the same.
 
@@ -18,10 +23,11 @@ trained only on earlier races.
 """
 
 from functools import reduce
-from operator import add
+from operator import add, and_
 
 from pyspark.sql import Column, DataFrame, Window
-from pyspark.sql.functions import col, count, exp, expr, lit, rank
+from pyspark.sql.functions import aggregate, col, collect_list, count, exp, expr, lit, rank, struct, when
+from pyspark.sql.functions import filter as spark_filter
 from pyspark.sql.functions import max as spark_max
 from pyspark.sql.functions import sum as spark_sum
 
@@ -53,6 +59,43 @@ def model_priced_by(features: DataFrame, model: dict, after: str | None, up_to: 
     trained_on_race.alias("in_sample"),
     model_score(model).alias("score"),
     "region",
+    "has_handicap",
+  )
+
+
+def harville_place_prob(field: Column, ride_id: Column, prob: Column, places: Column) -> Column:
+  """The chance a runner finishes in the first `places` (NULL when NULL), by
+  Harville's method: with runners A, B... already home, the runner takes the
+  next place with chance prob / (1 - their win chances). `field` is the race's
+  array of (ride_id, prob) structs. It sums every order of the runners that
+  could finish ahead of it: field size ^ (places - 1) terms per runner."""
+
+  def from_place(place: int, ahead: list[Column], ahead_prob: Column, chance: Column) -> Column:
+    # `chance`: the runners in `ahead` took the places before `place`, in that order.
+    here = chance * prob / (lit(1.0) - ahead_prob)
+    if place == conv.MAX_EACH_WAY_PLACES:
+      return here
+    taken = [ride_id, *ahead]
+
+    def is_left(runner: Column) -> Column:
+      return reduce(and_, [runner["ride_id"] != ride for ride in taken])
+
+    def runner_next(total: Column, runner: Column) -> Column:
+      runner_chance = chance * runner["prob"] / (lit(1.0) - ahead_prob)
+      later = from_place(place + 1, [*ahead, runner["ride_id"]], ahead_prob + runner["prob"], runner_chance)
+      return total + later
+
+    after = aggregate(spark_filter(field, is_left), lit(0.0), runner_next)
+    # CASE WHEN only works out `after` for the rows that need it.
+    return here + (
+      when(lit(place) < places, after)
+      .otherwise(lit(0.0))
+    )
+
+  place_prob = from_place(1, [], lit(0.0), lit(1.0))
+  return (
+    when(places.isNotNull(), place_prob)
+    .otherwise(lit(None))
   )
 
 
@@ -60,6 +103,9 @@ def select_model_odds_columns() -> list[Column]:
   field = Window.partitionBy("race_id", "snapshot")
   by_probability = Window.partitionBy("race_id", "snapshot").orderBy(col("model_prob").desc())
   model_odds_decimal = lit(1.0) / col("model_prob")
+  field_size = count(lit(1)).over(field)
+  places = conv.each_way_places(field_size, col("has_handicap"))
+  place_prob = harville_place_prob(col("_field"), col("ride_id"), col("model_prob"), places)
 
   return [
     col("ride_id"),
@@ -75,8 +121,10 @@ def select_model_odds_columns() -> list[Column]:
     model_odds_decimal.alias("model_odds_decimal"),
     conv.fractional_odds(model_odds_decimal).alias("model_odds"),
     rank().over(by_probability).alias("model_rank"),
-    count(lit(1)).over(field).alias("field_size"),
+    field_size.alias("field_size"),
     col("region"),
+    places.alias("places"),
+    place_prob.alias("place_prob"),
   ]
 
 
@@ -88,6 +136,14 @@ def normalise_odds(df: DataFrame) -> DataFrame:
   df = df.withColumn("_shifted", shifted)
   model_prob = col("_shifted") / spark_sum("_shifted").over(field)
   return df.withColumn("model_prob", model_prob)
+
+
+def add_field(df: DataFrame) -> DataFrame:
+  """Every runner's win chance in its race and snapshot, as an array of
+  (ride_id, prob) on each row, for the place chances."""
+  field = Window.partitionBy("race_id", "snapshot")
+  runners = collect_list(struct(col("ride_id"), col("model_prob").alias("prob"))).over(field)
+  return df.withColumn("_field", runners)
 
 
 def model_odds(runner_features: DataFrame, models: list[dict]) -> DataFrame:
@@ -105,4 +161,5 @@ def model_odds(runner_features: DataFrame, models: list[dict]) -> DataFrame:
   df = reduce(DataFrame.unionByName, priced)
 
   df = normalise_odds(df)
+  df = add_field(df)
   return df.select(select_model_odds_columns())

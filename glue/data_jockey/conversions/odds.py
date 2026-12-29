@@ -1,5 +1,5 @@
-"""Odds: fractional <-> decimal, and fair probabilities from a race's prices
-(Shin's method, which takes the bookmakers' margin off)."""
+"""Odds: fractional <-> decimal, fair probabilities from a race's prices
+(Shin's method, which takes the bookmakers' margin off), and each-way terms."""
 
 from pyspark.sql import Column
 from pyspark.sql.functions import aggregate, greatest, least, lit, lower, sequence, size, sqrt, trim, when
@@ -103,4 +103,40 @@ def shin_probability(implied: Column, book: Column, z: Column) -> Column:
   return (
     when(is_even_split, proportional)
     .otherwise(shin)
+  )
+
+
+# --- Each-way terms -----------------------------------------------------------
+# The bookmakers' standard UK/IRE terms, by runners at the off. The source's own
+# races.placed_count agrees with each_way_places on every UK/IRE race (29 Dec 2026).
+
+# Never more than 4 places (16+ runner handicaps).
+MAX_EACH_WAY_PLACES = 4
+
+
+def each_way_places(field_size: Column, has_handicap: Column) -> Column:
+  """How many places pay: none under 5 runners (win only, NULL), 2 for 5-7,
+  3 for 8+, 4 in a 16+ runner handicap."""
+  is_win_only = field_size < 5
+  is_small_field = field_size < 8
+  is_big_handicap = has_handicap & (field_size >= 16)
+  return (
+    when(is_win_only, lit(None).cast("int"))
+    .when(is_small_field, lit(2))
+    .when(is_big_handicap, lit(MAX_EACH_WAY_PLACES))
+    .otherwise(lit(3))
+  )
+
+
+def each_way_fraction(field_size: Column, has_handicap: Column) -> Column:
+  """The share of the win odds a place pays: 1/4 for 5-7 runners and in
+  handicaps of 12+, 1/5 otherwise (8+ non-handicaps, 8-11 runner handicaps);
+  NULL under 5 runners (win only)."""
+  is_win_only = field_size < 5
+  is_small_field = field_size < 8
+  is_big_handicap = has_handicap & (field_size >= 12)
+  return (
+    when(is_win_only, lit(None).cast("double"))
+    .when(is_small_field | is_big_handicap, lit(0.25))
+    .otherwise(lit(0.2))
   )

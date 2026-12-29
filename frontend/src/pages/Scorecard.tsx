@@ -5,7 +5,7 @@ import { Choice } from "../choice";
 import { Status } from "../components";
 import { percent, signedPercent } from "../format";
 import { usePageMeta } from "../meta";
-import { RoiChart, lastYear, roiByDay } from "../roi";
+import { type Bet, RoiChart, lastYear, roiByDay } from "../roi";
 
 // The modelled regions (glue conversions.MODEL_REGIONS). USA and FR were switched off on
 // 24 Dec 2026; the picker comes back by itself when a second region is listed again.
@@ -64,6 +64,11 @@ export default function Scorecard() {
                   <td className="num">{signedPercent(row.top_pick_roi_model)}</td>
                   <td className="num">{signedPercent(row.top_pick_roi_market)}</td>
                 </tr>
+                <tr>
+                  <td>Return backing them to place (each-way terms at SP)</td>
+                  <td className="num">{signedPercent(row.place_roi_model)}</td>
+                  <td className="num">{signedPercent(row.place_roi_market)}</td>
+                </tr>
               </tbody>
             </table>
             <p>
@@ -85,8 +90,14 @@ const VIEWS = [
   { key: "site_pick", label: "Race morning", hint: "market = forecast" },
 ];
 
-/** Top-pick ROI by race day, ours vs the market's favourite, in one region (or all). */
+const BETS: { key: Bet; label: string; title: string }[] = [
+  { key: "win", label: "Win", title: "Backed to win at SP" },
+  { key: "place", label: "Place", title: "Backed to place: the place half of an each-way bet at SP" },
+];
+
+/** Top-pick ROI by race day, ours vs the market's favourite, to win or to place, in one region (or all). */
 function TopPickRoi({ region }: { region: string }) {
+  const [bet, setBet] = useState<Bet>("win");
   const [view, setView] = useState("after_race");
   const [group, setGroup] = useState("all");
   const [cumulative, setCumulative] = useState(false);
@@ -98,18 +109,20 @@ function TopPickRoi({ region }: { region: string }) {
   // A group the region doesn't have (e.g. no jumps in a flat-only region) shows them all.
   const shownGroup = groups.includes(group) ? group : "all";
   const dayRows = rows.filter((row) => row.race_group === shownGroup);
-  const allPoints = roiByDay(dayRows, cumulative);
+  const allPoints = roiByDay(dayRows, cumulative, bet);
   const points = lastYear(allPoints);
   const races = points.reduce((total, point) => total + point.races, 0);
 
   return (
     <section className="panel">
-      <h2>Backing the favourite, day by day</h2>
+      <h2>Backing the favourite {bet === "place" ? "to place" : "to win"}, day by day</h2>
       <p className="muted small">
-        1 unit per race at SP on our favourite vs the market's favourite, out-of-sample races only. Joint
-        favourites split the unit.
+        {bet === "place"
+          ? "1 unit per race to place at SP on our favourite vs the market's favourite: it pays 1/4 or 1/5 of the odds (standard each-way terms) if the horse finishes in the places. Races with 5+ runners, out-of-sample only. Joint favourites split the unit."
+          : "1 unit per race at SP on our favourite vs the market's favourite, out-of-sample races only. Joint favourites split the unit."}
       </p>
       <div className="controls">
+        <Choice options={BETS} value={bet} onChange={setBet} />
         <Choice
           options={VIEWS.map((v) => ({ key: v.key, label: v.label, title: v.hint }))}
           value={view}

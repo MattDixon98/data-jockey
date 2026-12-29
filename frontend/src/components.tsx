@@ -36,6 +36,21 @@ export function ChanceBadge({ runner }: { runner: Runner }) {
   );
 }
 
+/** Our place chance at or above this gets a PlaceBadge. */
+export const STRONG_PLACE_CHANCE = 0.4;
+
+/** Our model's chance of a place (the each-way places), shown only when it's STRONG_PLACE_CHANCE or more. */
+export function PlaceBadge({ runner }: { runner: Runner }) {
+  const odds = runner.model_odds;
+  if (odds?.place_prob == null || odds.places == null || odds.place_prob < STRONG_PLACE_CHANCE) return null;
+  const title = `Our model's chance of this horse finishing in the first ${odds.places} (the each-way places in a race this size)`;
+  return (
+    <span className="badge place" title={title}>
+      🥈 {percent(odds.place_prob)} to place
+    </span>
+  );
+}
+
 /**
  * The market favourite(s) of a race, by ride id. Once a race has run the
  * source marks the SP favourite (joint and co-favourites too); before that it's

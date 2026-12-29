@@ -254,6 +254,14 @@ class ModelOdds(SnapshotModel):
   model_odds = models.TextField(null=True)
   model_rank = models.IntegerField(null=True, help_text="1 = our favourite.")
   field_size = models.IntegerField(null=True)
+  places = models.IntegerField(
+    null=True,
+    help_text="Places paid under standard each-way terms: 2 for 5-7 runners, 3 for 8+, 4 in a 16+ runner handicap; "
+    "null under 5 runners (win only).",
+  )
+  place_prob = models.FloatField(
+    null=True, help_text="Our chance of the horse finishing in the first `places` (Harville's method, from model_prob)."
+  )
 
   class Meta(SnapshotModel.Meta):
     db_table = "model_odds"
@@ -325,6 +333,19 @@ class ModelScorecard(SnapshotModel):
     help_text="The same on the market favourite (SP, or the forecast for site_pick).",
   )
   top_pick_roi_market = models.FloatField(null=True, help_text="top_pick_profit_market per unit staked.")
+  place_races = models.IntegerField(
+    null=True, help_text="Races with places (5+ runners ran): the place bets stake 1 unit on each."
+  )
+  place_profit_model = models.FloatField(
+    null=True,
+    help_text=(
+      "Profit of 1 unit per race with places (5+ runners) on our favourite to place, on standard each-way terms at SP "
+      "(1/4 or 1/5 of the odds; joint favourites split the unit)."
+    ),
+  )
+  place_roi_model = models.FloatField(null=True, help_text="place_profit_model per unit staked.")
+  place_profit_market = models.FloatField(null=True, help_text="The same on the market favourite.")
+  place_roi_market = models.FloatField(null=True, help_text="place_profit_market per unit staked.")
   clv = models.FloatField(
     null=True,
     help_text=(

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { useMeetings, useScorecardTotals, useUndervalued } from "../api";
-import { ChanceBadge, isOurFavourite, OurOdds, RaceLink, STRONG_CHANCE, Status, ValueBadge } from "../components";
+import { ChanceBadge, isOurFavourite, OurOdds, PlaceBadge, RaceLink, STRONG_CHANCE, Status, ValueBadge } from "../components";
 import { addDays, courseLabel, longDate, ordinal, raceTypeLabel, signedPercent, todayUk } from "../format";
 import { usePageMeta } from "../meta";
 import { Odds } from "../odds";
@@ -101,7 +101,7 @@ function PicksTable({ date, title, description, empty, include }: PicksTableProp
                     {pick.finish_position && <div className="muted small">Finished {ordinal(pick.finish_position)}</div>}
                   </td>
                   <td>
-                    <ValueBadge runner={pick} /> <ChanceBadge runner={pick} />
+                    <ValueBadge runner={pick} /> <ChanceBadge runner={pick} /> <PlaceBadge runner={pick} />
                   </td>
                   <td className="num">
                     <Odds fractional={pick.model_value?.market_odds} decimal={pick.model_value?.market_odds_decimal} />
@@ -192,7 +192,7 @@ function StrongChanceTable({ meetings }: { meetings: Meeting[] }) {
                 </td>
                 <td>{runner.horse.name}</td>
                 <td>
-                  <ChanceBadge runner={runner} />
+                  <ChanceBadge runner={runner} /> <PlaceBadge runner={runner} />
                 </td>
                 <td className="num">
                   <OurOdds runner={runner} />

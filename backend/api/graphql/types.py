@@ -146,6 +146,8 @@ class ModelOdds:
   model_odds: auto
   model_rank: auto
   field_size: auto
+  places: auto
+  place_prob: auto
 
 
 @strawberry_django.type(models.ModelValue, description="Our probability next to the market's (margin removed), and the undervalued flag.")
@@ -296,6 +298,11 @@ class ScorecardRow:
   top_pick_roi_model: auto
   top_pick_profit_market: auto
   top_pick_roi_market: auto
+  place_races: auto
+  place_profit_model: auto
+  place_roi_model: auto
+  place_profit_market: auto
+  place_roi_market: auto
   clv: auto
   clv_low: auto
   clv_high: auto

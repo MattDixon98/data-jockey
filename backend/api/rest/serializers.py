@@ -127,6 +127,8 @@ class ModelOddsSerializer(serializers.ModelSerializer):
       "model_odds",
       "model_rank",
       "field_size",
+      "places",
+      "place_prob",
     ]
 
 
@@ -351,6 +353,11 @@ class ScorecardRowSerializer(serializers.ModelSerializer):
       "top_pick_roi_model",
       "top_pick_profit_market",
       "top_pick_roi_market",
+      "place_races",
+      "place_profit_model",
+      "place_roi_model",
+      "place_profit_market",
+      "place_roi_market",
       "clv",
       "clv_low",
       "clv_high",
