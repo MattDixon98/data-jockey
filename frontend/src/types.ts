@@ -124,6 +124,12 @@ export interface ScorecardRow {
   top_pick_profit_market: number | null;
   top_pick_roi_model: number | null;
   top_pick_roi_market: number | null;
+  /** Backing the same favourites to place: each-way terms at SP, races with 5+ runners. */
+  place_races: number | null;
+  place_profit_model: number | null;
+  place_profit_market: number | null;
+  place_roi_model: number | null;
+  place_roi_market: number | null;
 }
 
 export interface SnapshotInfo {
