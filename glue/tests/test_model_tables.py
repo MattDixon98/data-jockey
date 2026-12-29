@@ -332,8 +332,9 @@ def test_site_pick_falls_back_to_t1(out_of_sample, snapshot_tables):
   assert site_pick == {"t-1"}
 
 
-def test_scorecard_numbers_match_the_rows(out_of_sample):
+def test_scorecard_numbers_match_the_rows(out_of_sample, snapshot_tables):
   _, graded = out_of_sample
+  handicaps = {r.race_id: r.has_handicap for r in snapshot_tables["races"].select("race_id", "has_handicap").collect()}
   scorecard = model_scorecard(graded)
   for view in ("after_race", "site_pick"):
     rows = graded.where(col("view") == view).collect()
@@ -360,6 +361,22 @@ def test_scorecard_numbers_match_the_rows(out_of_sample):
       pick_profit = sum(stake * (r.sp_decimal - 1) if r.won else -stake for r in picks)
       assert getattr(card, f"top_pick_profit_{source}") == pytest.approx(pick_profit)
       assert getattr(card, f"top_pick_roi_{source}") == pytest.approx(pick_profit)  # 1 race = 1 unit
+
+    # Backed to place on each-way terms for the field that ran (by hand: 1/4 for 5-7 or a 12+ handicap, else 1/5).
+    ran, handicap = len(rows), bool(handicaps[SETTLED_RACE])
+    places = None if ran < 5 else 2 if ran < 8 else 4 if handicap and ran >= 16 else 3
+    fraction = 0.25 if ran < 8 or (handicap and ran >= 12) else 0.2
+    for row in rows:
+      assert row.places == places
+      assert row.placed == (row.finish_position is not None and row.finish_position <= places)
+    assert any(r.placed for r in rows) and not all(r.placed for r in rows)
+    for source in ("model", "market"):
+      picks = [r for r in rows if getattr(r, f"{source}_rank") == 1]
+      stake = 1 / len(picks)
+      place_profit = sum(stake * fraction * (r.sp_decimal - 1) if r.placed else -stake for r in picks)
+      assert getattr(card, f"place_profit_{source}") == pytest.approx(place_profit)
+      assert getattr(card, f"place_roi_{source}") == pytest.approx(place_profit)
+    assert card.place_races == 1
     # SP is the same for both views: site_pick bets are settled at the race's SP too.
     assert all(r.sp_prob is not None for r in rows)
 

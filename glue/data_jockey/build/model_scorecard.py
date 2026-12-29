@@ -16,6 +16,10 @@ Next to the flags, two simple strategies to measure them against: 1 unit per
 race on our favourite (model_rank 1) and on the market's (market_rank 1, SP
 for after_race, the forecast for site_pick), also settled at SP. Joint
 favourites split the unit, so each strategy stakes exactly 1 unit per race.
+The same favourites are also backed to place: the place half of an each-way
+bet at SP, on standard each-way terms for the field that ran
+(conv.each_way_places and each_way_fraction). It pays fraction x (SP - 1) when
+the horse finishes in the places; races under 5 runners have no place bet.
 
 Closing line value (site_pick only): did the market move our way between the
 race-morning forecast and SP? Each price as a margin-free probability, a
@@ -131,6 +135,8 @@ def graded_view_rows(value: DataFrame, races: DataFrame, odds_history: DataFrame
   view_race = Window.partitionBy("view", "race_id")
   winners = spark_sum(col("won").cast("int")).over(view_race)
   df = df.withColumn("_winners", winners).where(col("_winners") == 1).drop("_winners")
+  # The runners that ran (won is NULL for the rest), for the each-way terms.
+  df = df.withColumn("_ran", count(lit(1)).over(view_race))
 
   # SP for every row, from the race's past row (also for site_pick rows).
   sp = value.where(col("snapshot") == "past").select(
@@ -143,8 +149,18 @@ def graded_view_rows(value: DataFrame, races: DataFrame, odds_history: DataFrame
 
   by_model = Window.partitionBy("view", "race_id").orderBy(col("model_prob").desc())
   by_market = Window.partitionBy("view", "race_id").orderBy(col("market_prob").desc())
-  race_type = races.select("race_id", "race_type")
-  df = df.join(race_type, "race_id", "left")
+  race_details = races.select("race_id", "race_type", "has_handicap")
+  df = df.join(race_details, "race_id", "left")
+  has_handicap = coalesce(col("has_handicap"), lit(False))
+  places = conv.each_way_places(col("_ran"), has_handicap)
+  place_fraction = conv.each_way_fraction(col("_ran"), has_handicap)
+  placed = coalesce(col("finish_position") <= places, lit(False))
+  df = (
+    df.withColumn("places", places)
+    .withColumn("place_fraction", place_fraction)
+    .withColumn("placed", placed)
+    .drop("_ran", "has_handicap")
+  )
   race_code = conv.race_code(col("race_type"))
   race_group = (
     when(race_code == "FLAT", lit("flat"))
@@ -187,9 +203,11 @@ def with_breakdowns(df: DataFrame) -> DataFrame:
 def with_top_pick_stakes(df: DataFrame) -> DataFrame:
   """Adds _model_pick_stake and _market_pick_stake: 1 unit per race on the
   favourite, split between joint favourites, NULL for every other runner
-  (and for a favourite with no SP, a void bet)."""
+  (and for a favourite with no SP, a void bet). And _model_place_stake and
+  _market_place_stake: the same in races with places (5+ runners)."""
   view_race = Window.partitionBy("view", "race_id")
   has_sp = col("sp_decimal").isNotNull()
+  has_places = col("places").isNotNull()
   for source in ("model", "market"):
     is_pick = (col(f"{source}_rank") == 1) & has_sp
     picks_in_race = spark_sum(is_pick.cast("int")).over(view_race)
@@ -197,7 +215,11 @@ def with_top_pick_stakes(df: DataFrame) -> DataFrame:
       when(is_pick, lit(1.0) / picks_in_race)
       .otherwise(lit(None))
     )
-    df = df.withColumn(f"_{source}_pick_stake", stake)
+    place_stake = (
+      when(has_places, stake)
+      .otherwise(lit(None))
+    )
+    df = df.withColumn(f"_{source}_pick_stake", stake).withColumn(f"_{source}_place_stake", place_stake)
   return df
 
 
@@ -205,6 +227,14 @@ def top_pick_profit(stake: Column) -> Column:
   """Profit of a top-pick stake at SP: stake x (SP - 1) if it won, else -stake."""
   return (
     when(col("won"), stake * (col("sp_decimal") - lit(1.0)))
+    .otherwise(-stake)
+  )
+
+
+def place_profit(stake: Column) -> Column:
+  """Profit of a place stake at SP: stake x fraction x (SP - 1) if it placed, else -stake."""
+  return (
+    when(col("placed"), stake * col("place_fraction") * (col("sp_decimal") - lit(1.0)))
     .otherwise(-stake)
   )
 
@@ -259,6 +289,11 @@ def select_scorecard_aggregates() -> list[Column]:
     spark_sum(top_pick_profit(col("_model_pick_stake"))).alias("top_pick_profit_model"),
     spark_sum("_market_pick_stake").alias("_market_pick_staked"),
     spark_sum(top_pick_profit(col("_market_pick_stake"))).alias("top_pick_profit_market"),
+    countDistinct(when(col("places").isNotNull(), col("race_id"))).alias("place_races"),
+    spark_sum("_model_place_stake").alias("_model_place_staked"),
+    spark_sum(place_profit(col("_model_place_stake"))).alias("place_profit_model"),
+    spark_sum("_market_place_stake").alias("_market_place_staked"),
+    spark_sum(place_profit(col("_market_place_stake"))).alias("place_profit_market"),
     avg(bet_move).alias("clv"),
     stddev_samp(bet_move).alias("_clv_spread"),
     count(bet_move).alias("_clv_bets"),
@@ -279,6 +314,8 @@ def select_scorecard_columns() -> list[Column]:
   wins_z = wins_above_expected / spark_sqrt(col("_wins_variance"))
   top_pick_roi_model = col("top_pick_profit_model") / col("_model_pick_staked")
   top_pick_roi_market = col("top_pick_profit_market") / col("_market_pick_staked")
+  place_roi_model = col("place_profit_model") / col("_model_place_staked")
+  place_roi_market = col("place_profit_market") / col("_market_place_staked")
   clv_margin = lit(Z_95) * col("_clv_spread") / spark_sqrt(col("_clv_bets"))
   # Against 0.5 (no information): a binomial z, treating runners as independent.
   moved_runners = col("moved_runners")
@@ -326,6 +363,11 @@ def select_scorecard_columns() -> list[Column]:
     open_moved_runners_or_null.alias("open_moved_runners"),
     col("open_moved_our_way"),
     open_moved_our_way_z.alias("open_moved_our_way_z"),
+    col("place_races"),
+    col("place_profit_model"),
+    place_roi_model.alias("place_roi_model"),
+    col("place_profit_market"),
+    place_roi_market.alias("place_roi_market"),
   ]
 
 

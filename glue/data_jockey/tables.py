@@ -420,7 +420,12 @@ TABLES: dict[str, str] = {
           open_moved_runners      BIGINT  COMMENT 'site_pick: runners we disagreed with the on-course opening show about whose price moved by SP',
           open_moved_our_way      DOUBLE  COMMENT 'Share of open_moved_runners that moved our way; 0.5 = nothing the on-course market lacks',
           open_moved_our_way_z    DOUBLE  COMMENT '(open_moved_our_way - 0.5) / its standard error',
-          region                  STRING  COMMENT 'all, UK_IRE or USA (each graded by its own models)'
+          region                  STRING  COMMENT 'all, UK_IRE or USA (each graded by its own models)',
+          place_races             BIGINT  COMMENT 'Races with places (5+ runners ran): the place bets below stake 1 unit on each',
+          place_profit_model      DOUBLE  COMMENT '1 unit per race with places (5+ runners) on our favourite to place: each-way terms at SP',
+          place_roi_model         DOUBLE  COMMENT 'place_profit_model per unit staked',
+          place_profit_market     DOUBLE  COMMENT 'The same on the market favourite',
+          place_roi_market        DOUBLE  COMMENT 'place_profit_market per unit staked'
       ) USING iceberg
   """,
   # Calibration, all time: runners grouped by the probability we (or the
